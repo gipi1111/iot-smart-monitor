@@ -163,7 +163,8 @@
             var pct = (avgTemp - MIN_TEMP) / (MAX_TEMP - MIN_TEMP);
             var totalLen = Math.PI * R;
             var targetLen = totalLen * pct;
-            console.log('[dial] avgTemp:', avgTemp.toFixed(2), 'targetLen:', targetLen.toFixed(2), 'current:', arcAnim.current.toFixed(2));
+            console.log('[dial] avgTemp:', avgTemp.toFixed(2), 'targetLen:', targetLen.toFixed(2), 'current:', arcAnim.current.toFixed(2), 'raf:', arcAnim.raf);
+            if ($('debug-dial')) $('debug-dial').textContent = 't:' + targetLen.toFixed(1) + ' c:' + arcAnim.current.toFixed(1) + ' raf:' + (arcAnim.raf ? 'y' : 'n');
             arcAnim.target = targetLen;
             arcAnim.start = performance.now();
             // start animation loop if not already running
