@@ -91,6 +91,7 @@
     var START_DEG = 180;   // leftmost
     var END_DEG = 0;       // rightmost
     var R = 100;           // radius in viewBox units (240x240)
+    var arcAnim = { current: 0, target: 0, start: 0, duration: 320 }; // ms
 
     function degToRad(d) { return d * Math.PI / 180; }
 
@@ -156,13 +157,16 @@
         var angle = valueToAngle(avgTemp);
         var rad = degToRad(angle);
 
-        // update arc (stroke-dasharray)
+        // update arc (stroke-dasharray) - animated
         var arc = $('dial-arc');
         if (arc) {
             var pct = (avgTemp - MIN_TEMP) / (MAX_TEMP - MIN_TEMP);
-            var totalLen = Math.PI * R; // half circle = PI * R
-            var activeLen = totalLen * pct;
-            arc.setAttribute('stroke-dasharray', activeLen.toFixed(2) + ', ' + totalLen.toFixed(2));
+            var totalLen = Math.PI * R;
+            var targetLen = totalLen * pct;
+            arcAnim.target = targetLen;
+            arcAnim.start = performance.now();
+            // start animation loop if not already running
+            if (!arcAnim.raf) animateArc();
         }
 
         // update needle rotation
@@ -199,6 +203,24 @@
         // update diff
         var diff = Math.abs(state.tLm - state.tDht);
         if ($('diff-val')) $('diff-val').textContent = diff.toFixed(1);
+    }
+
+    function animateArc() {
+        var arc = $('dial-arc');
+        if (!arc) return;
+        var now = performance.now();
+        var elapsed = now - arcAnim.start;
+        var progress = Math.min(1, elapsed / arcAnim.duration);
+        // ease-out cubic
+        var eased = 1 - Math.pow(1 - progress, 3);
+        var currentLen = arcAnim.current + (arcAnim.target - arcAnim.current) * eased;
+        arc.setAttribute('stroke-dasharray', currentLen.toFixed(2) + ', ' + (Math.PI * R).toFixed(2));
+        if (progress < 1) {
+            arcAnim.raf = requestAnimationFrame(animateArc);
+        } else {
+            arcAnim.current = arcAnim.target;
+            arcAnim.raf = null;
+        }
     }
 
     function gaugeStatus(v) {
@@ -489,6 +511,17 @@
         fitCanvas();
         bind();
         render();
+
+        // init arc animation to current value (no animation on first load)
+        var avgTemp = (state.tLm + state.tDht) / 2;
+        var pct = (avgTemp - MIN_TEMP) / (MAX_TEMP - MIN_TEMP);
+        var totalLen = Math.PI * R;
+        var initialLen = totalLen * pct;
+        arcAnim.current = initialLen;
+        arcAnim.target = initialLen;
+        if ($('dial-arc')) {
+            $('dial-arc').setAttribute('stroke-dasharray', initialLen.toFixed(2) + ', ' + totalLen.toFixed(2));
+        }
 
         setInterval(function () { step(); render(); }, TICK_MS);
         setInterval(function () {

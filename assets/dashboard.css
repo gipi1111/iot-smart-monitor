@@ -148,7 +148,6 @@ h1 { font-size: var(--text-2xl); line-height: var(--leading-tight); letter-spaci
     stroke-width: 10;
     stroke-linecap: round;
     filter: drop-shadow(0 0 12px rgba(88, 166, 255, 0.5));
-    transition: stroke-dasharray var(--duration-slow) var(--ease-out);
 }
 [data-theme="light"] .dial-arc { filter: none; }
 
