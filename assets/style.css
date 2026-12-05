@@ -861,10 +861,12 @@ footer a:hover { color: var(--ink); border-color: var(--ink-3); }
     .gauges::-webkit-scrollbar { display: none; }
 
     .gauges > .gauge-card {
-        flex: 0 0 86%;
+        flex: 0 0 88%;
         max-width: 340px;
         scroll-snap-align: start;
     }
+
+    .gauge-foot { font-size: 11px; }
 
     .gauge-wrap { padding: 2px 6px 8px; }
     .gauge-wrap canvas { height: 164px; }
