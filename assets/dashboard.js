@@ -163,6 +163,7 @@
             var pct = (avgTemp - MIN_TEMP) / (MAX_TEMP - MIN_TEMP);
             var totalLen = Math.PI * R;
             var targetLen = totalLen * pct;
+            console.log('[dial] avgTemp:', avgTemp.toFixed(2), 'targetLen:', targetLen.toFixed(2), 'current:', arcAnim.current.toFixed(2));
             arcAnim.target = targetLen;
             arcAnim.start = performance.now();
             // start animation loop if not already running
@@ -214,6 +215,7 @@
         // ease-out cubic
         var eased = 1 - Math.pow(1 - progress, 3);
         var currentLen = arcAnim.current + (arcAnim.target - arcAnim.current) * eased;
+        console.log('[arc] progress:', progress.toFixed(3), 'eased:', eased.toFixed(3), 'currentLen:', currentLen.toFixed(2));
         arc.setAttribute('stroke-dasharray', currentLen.toFixed(2) + ', ' + (Math.PI * R).toFixed(2));
         if (progress < 1) {
             arcAnim.raf = requestAnimationFrame(animateArc);
