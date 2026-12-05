@@ -215,7 +215,8 @@
         // ease-out cubic
         var eased = 1 - Math.pow(1 - progress, 3);
         var currentLen = arcAnim.current + (arcAnim.target - arcAnim.current) * eased;
-        console.log('[arc] progress:', progress.toFixed(3), 'eased:', eased.toFixed(3), 'currentLen:', currentLen.toFixed(2));
+        // Debug: update a visible element
+        if ($('debug-arc')) $('debug-arc').textContent = 'p:' + progress.toFixed(3) + ' c:' + currentLen.toFixed(2);
         arc.setAttribute('stroke-dasharray', currentLen.toFixed(2) + ', ' + (Math.PI * R).toFixed(2));
         if (progress < 1) {
             arcAnim.raf = requestAnimationFrame(animateArc);
