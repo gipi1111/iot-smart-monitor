@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Dashboard — Smart Environment System</title>
 <meta name="description" content="Dashboard monitoring suhu dan kelembapan berbasis ESP32 (mode simulasi).">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/design-system.css">
+<link rel="stylesheet" href="assets/dashboard.css">
 <script>
-/* pasang tema sebelum halaman digambar, biar nggak kedip */
 (function () {
     try {
         var t = localStorage.getItem('ses-theme');
@@ -32,7 +32,7 @@
         <nav class="nav" aria-label="Menu utama">
             <a href="index.html" aria-current="page">Dashboard</a>
             <a href="ruang.html">Ruang</a>
-            <a href="kritik.html">Kritik &amp; Saran</a>
+            <a href="riwayat.html">Riwayat</a>
         </nav>
 
         <button id="theme-toggle" class="icon-btn theme-btn" type="button" aria-label="Ganti tema">
@@ -49,11 +49,11 @@
         <div>
             <p class="eyebrow">Monitoring &amp; Kontrol</p>
             <h1>Kondisi ruang saat ini</h1>
-            <p class="lead">Pembacaan LM35 dan DHT22, riwayat dua menit terakhir, plus kontrol lampu dan kipas.</p>
+            <p class="lead">Pembacaan sensor gabungan, speedometer suhu gabungan, riwayat 2 menit, plus kontrol lampu &amp; kipas.</p>
         </div>
         <div class="head-meta">
-            <span class="chip sim"><span class="dot"></span>SIMULASI</span>
-            <span class="chip">UPTIME <strong id="uptime">00:00:00</strong></span>
+            <span class="chip chip-amber"><span class="chip-dot chip-dot-amber"></span>SIMULASI</span>
+            <span class="chip">UPTIME <strong id="uptime" class="font-mono tabular-nums">00:00:00</strong></span>
         </div>
     </div>
 
@@ -61,125 +61,170 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
         <p style="margin:0">
             <strong>Data simulasi.</strong> Nilai sensor dibangkitkan di browser, belum diambil dari alat.
-            <span class="more">Kontrol dan batas ambang sudah berfungsi penuh. Kalau firmware ESP32 sudah siap, sumber datanya
-            tinggal diganti ke MQTT tanpa mengubah tampilan.</span>
+            <span class="more">Kontrol dan batas ambang sudah berfungsi penuh. Kalau firmware ESP32 sudah siap, sumber datanya tinggal diganti ke MQTT tanpa mengubah tampilan.</span>
         </p>
     </div>
 
-    <!-- ===== Gauge ===== -->
-    <section class="gauges" aria-label="Pembacaan sensor">
-
-        <article class="panel gauge-card">
-            <div class="panel-head">
-                <h2 class="panel-title">Suhu analog</h2>
-                <span class="gauge-tag">LM35</span>
+    <!-- ===== Speedometer Gabungan (Satu Gauge) ===== -->
+    <section class="card" aria-label="Speedometer suhu gabungan" style="margin-bottom: var(--space-6);">
+        <div class="card-head" style="margin-bottom: var(--space-4);">
+            <h2 class="card-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+                Suhu Gabungan
+            </h2>
+            <div style="display:flex;align-items:center;gap:var(--space-3);">
+                <span class="chip chip-cool" id="chip-source">LM35 + DHT22</span>
+                <span class="text-subtle text-sm" id="gauge-diff">Selisih: <span class="font-mono tabular-nums" id="diff-val">0.0</span>°C</span>
             </div>
-            <div class="gauge-wrap">
-                <canvas id="gauge-lm" role="img" aria-label="Gauge suhu LM35"></canvas>
-                <div class="gauge-foot">
-                    <span class="state normal" id="state-lm">NORMAL</span>
-                    <span>batas <span id="foot-tmax">30</span> °C</span>
+        </div>
+
+        <div class="dial-wrap" id="dial-main" style="margin: 0 auto var(--space-4);">
+            <svg viewBox="0 0 240 240" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;display:block;overflow:visible;">
+                <defs>
+                    <linearGradient id="dialGrad" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+                        <stop offset="0%" stop-color="#3f7fc4"/>
+                        <stop offset="45%" stop-color="#7cc4ff"/>
+                        <stop offset="75%" stop-color="#ffb347"/>
+                        <stop offset="100%" stop-color="#ff5a2b"/>
+                    </linearGradient>
+                    <linearGradient id="needleGrad" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stop-color="#ff8a3d"/>
+                        <stop offset="100%" stop-color="#ff5a2b"/>
+                    </linearGradient>
+                </defs>
+
+                <!-- Track (background arc) -->
+                <path class="dial-track" d="M20,120 A100,100 0 1,1 220,120"/>
+
+                <!-- Active arc (dynamic) -->
+                <path class="dial-arc" id="dial-arc" d="M20,120 A100,100 0 1,1 220,120" stroke-dasharray="0, 314"/>
+
+                <!-- Ticks -->
+                <g class="dial-ticks" id="dial-ticks"></g>
+
+                <!-- Hub -->
+                <circle class="dial-hub" cx="120" cy="120" r="14"/>
+                <circle class="dial-hub-dot" cx="120" cy="120" r="5"/>
+
+                <!-- Needle -->
+                <g class="dial-needle" id="dial-needle" transform="translate(120,120) rotate(-90)">
+                    <path d="M0,-4 L-92,-4 L0,100 L92,-4 Z"/>
+                </g>
+            </svg>
+        </div>
+
+        <!-- Center value display -->
+        <div class="dial-center" style="position:relative;left:0;right:0;top:auto;transform:none;margin-top:calc(var(--space-4) * -1);padding-bottom:var(--space-2);">
+            <div class="mode text-subtle text-xs tracking-widest" id="dial-mode">AUTO</div>
+            <div class="val font-extrabold tracking-tight tabular-nums" style="font-size:var(--text-4xl);">
+                <span id="dial-val">25.0</span><i style="font-style:normal;font-size:var(--text-xl);font-weight:var(--weight-medium);">°C</i>
+            </div>
+            <div class="cap text-subtle text-xs" id="dial-cap">Normal</div>
+        </div>
+
+        <!-- Status row -->
+        <div class="stat-strip" style="margin-top:var(--space-2);padding-top:var(--space-3);">
+            <div style="padding-left:0;">
+                <div class="k text-subtle text-xs tracking-widest flex items-center gap-1">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:11px;height:11px;"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+                    LM35
                 </div>
+                <div class="v font-semibold tabular-nums text-lg" id="stat-lm">--.-°C</div>
             </div>
-        </article>
-
-        <article class="panel gauge-card">
-            <div class="panel-head">
-                <h2 class="panel-title">Suhu digital</h2>
-                <span class="gauge-tag">DHT22</span>
-            </div>
-            <div class="gauge-wrap">
-                <canvas id="gauge-dht" role="img" aria-label="Gauge suhu DHT22"></canvas>
-                <div class="gauge-foot">
-                    <span class="state normal" id="state-dht">NORMAL</span>
-                    <span>selisih <span id="foot-diff">0.0</span> °C</span>
+            <div style="border-left:1px solid var(--color-card-border);">
+                <div class="k text-subtle text-xs tracking-widest flex items-center gap-1">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:11px;height:11px;"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+                    DHT22
                 </div>
+                <div class="v font-semibold tabular-nums text-lg" id="stat-dht">--.-°C</div>
             </div>
-        </article>
-
-        <article class="panel gauge-card">
-            <div class="panel-head">
-                <h2 class="panel-title">Kelembapan</h2>
-                <span class="gauge-tag">DHT22</span>
-            </div>
-            <div class="gauge-wrap">
-                <canvas id="gauge-hum" role="img" aria-label="Gauge kelembapan"></canvas>
-                <div class="gauge-foot">
-                    <span class="state normal" id="state-hum">NORMAL</span>
-                    <span>batas <span id="foot-hmax">70</span> %</span>
+            <div style="border-left:1px solid var(--color-card-border);">
+                <div class="k text-subtle text-xs tracking-widest flex items-center gap-1">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:11px;height:11px;"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+                    Rata-rata
                 </div>
+                <div class="v font-semibold tabular-nums text-lg" id="stat-avg">--.-°C</div>
             </div>
-        </article>
-
+            <div style="border-left:1px solid var(--color-card-border);">
+                <div class="k text-subtle text-xs tracking-widest flex items-center gap-1">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:11px;height:11px;"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+                    Kelembapan
+                </div>
+                <div class="v font-semibold tabular-nums text-lg" id="stat-hum">--%</div>
+            </div>
+        </div>
     </section>
-
-    <div class="gauge-dots" aria-hidden="true"></div>
-    <p class="swipe-hint">geser &rarr; ada 3 sensor</p>
 
     <!-- ===== Grafik ===== -->
-    <section class="panel chart-panel">
-        <div class="panel-head">
-            <h2 class="panel-title">
+    <section class="card" aria-label="Grafik suhu dan kelembapan" style="margin-bottom: var(--space-6);">
+        <div class="card-head" style="margin-bottom: var(--space-3);">
+            <h2 class="card-title">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 3 5-7 4 5"/></svg>
-                Riwayat 2 menit
+                Riwayat 2 Menit
             </h2>
-            <div class="legend">
-                <span class="t"><i></i>Suhu</span>
-                <span class="h"><i></i>Kelembapan</span>
+            <div class="legend" style="font-size:var(--text-xs);color:var(--color-ink-subtle);">
+                <span class="flex items-center gap-1"><i style="width:8px;height:2px;border-radius:2px;background:var(--grad-amber);display:inline-block;"></i>Suhu</span>
+                <span class="flex items-center gap-1"><i style="width:8px;height:2px;border-radius:2px;background:var(--grad-cool);display:inline-block;"></i>Kelembapan</span>
             </div>
         </div>
-        <div class="chart-wrap">
-            <canvas id="chart" aria-label="Grafik suhu dan kelembapan"></canvas>
+        <div class="chart-wrap" style="height:160px;position:relative;">
+            <canvas id="chart" aria-label="Grafik suhu dan kelembapan" style="width:100%;height:100%;display:block;"></canvas>
         </div>
-        <div class="panel-body" style="border-top:1px solid var(--line-soft);padding-top:10px">
-            <div class="stat-row" style="margin:0">
-                <div class="stat"><span class="k">Suhu min</span><span class="v" id="stat-min">–</span></div>
-                <div class="stat"><span class="k">Suhu maks</span><span class="v" id="stat-max">–</span></div>
-                <div class="stat"><span class="k">Suhu rata-rata</span><span class="v" id="stat-avg">–</span></div>
-                <div class="stat"><span class="k">Kelembapan</span><span class="v" id="stat-hum">–</span></div>
-            </div>
+        <div class="chart-foot" style="margin-top:var(--space-3);padding-top:var(--space-3);display:flex;flex-wrap:wrap;gap:var(--space-4);font-size:var(--text-xs);color:var(--color-ink-subtle);font-family:var(--font-mono);">
+            <div class="flex items-center gap-1"><span class="k">Min</span><span class="v font-semibold tabular-nums" id="chart-min">–</span></div>
+            <div class="flex items-center gap-1"><span class="k">Maks</span><span class="v font-semibold tabular-nums" id="chart-max">–</span></div>
+            <div class="flex items-center gap-1"><span class="k">Avg</span><span class="v font-semibold tabular-nums" id="chart-avg">–</span></div>
+            <div class="flex items-center gap-1"><span class="k">Hum</span><span class="v font-semibold tabular-nums" id="chart-hum">–</span></div>
         </div>
     </section>
 
-    <!-- ===== Kontrol ===== -->
-    <section class="grid-3">
+    <!-- ===== Kontrol & Status ===== -->
+    <section class="grid-3" style="margin-bottom: var(--space-6);">
 
-        <article class="panel">
-            <div class="panel-head">
-                <h2 class="panel-title">
+        <article class="card">
+            <div class="card-head">
+                <h2 class="card-title">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg>
-                    Status perangkat
+                    Status Perangkat
                 </h2>
             </div>
-            <div class="panel-body" style="padding-top:4px;padding-bottom:6px">
-                <div class="row">
-                    <span class="label">Lampu pijar</span>
-                    <span class="value off" id="lamp-status">OFF</span>
+            <div class="card-body" style="padding-top:var(--space-2);padding-bottom:var(--space-2);">
+                <div class="row" style="border-bottom:1px dashed var(--color-card-border);">
+                    <span class="label flex items-center gap-2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px;color:var(--color-ink-subtle);"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Suhu</span>
+                    <span class="value font-mono tabular-nums text-base" id="dash-temp">--.-°C</span>
                 </div>
-                <div class="row">
-                    <span class="label">Kipas DC 12V</span>
-                    <span class="value off" id="fan-status">OFF</span>
+                <div class="row" style="border-bottom:1px dashed var(--color-card-border);">
+                    <span class="label flex items-center gap-2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px;color:var(--color-ink-subtle);"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>Kelembapan</span>
+                    <span class="value font-mono tabular-nums text-base" id="dash-hum">--%</span>
                 </div>
-                <div class="row">
-                    <span class="label">Mode kontrol</span>
-                    <span class="value auto" id="auto-status">AUTO</span>
+                <div class="row" style="border-bottom:1px dashed var(--color-card-border);">
+                    <span class="label flex items-center gap-2">Lampu pijar</span>
+                    <span class="value badge badge-warn" id="lamp-status">OFF</span>
                 </div>
-                <div class="row">
-                    <span class="label">Update terakhir</span>
-                    <span class="value" id="last-update">--:--:--</span>
+                <div class="row" style="border-bottom:1px dashed var(--color-card-border);">
+                    <span class="label flex items-center gap-2">Kipas DC 12V</span>
+                    <span class="value badge badge-cool" id="fan-status">OFF</span>
+                </div>
+                <div class="row" style="border-bottom:1px dashed var(--color-card-border);">
+                    <span class="label flex items-center gap-2">Mode kontrol</span>
+                    <span class="value badge badge-normal" id="auto-status">AUTO</span>
+                </div>
+                <div class="row" style="border-bottom:0;">
+                    <span class="label flex items-center gap-2">Update terakhir</span>
+                    <span class="value font-mono tabular-nums text-base" id="last-update">--:--:--</span>
                 </div>
             </div>
         </article>
 
-        <article class="panel">
-            <div class="panel-head">
-                <h2 class="panel-title">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--panel)"/><circle cx="15" cy="12" r="2" fill="var(--panel)"/><circle cx="8" cy="18" r="2" fill="var(--panel)"/></svg>
-                    Kontrol manual
+        <article class="card">
+            <div class="card-head" style="justify-content:space-between;">
+                <h2 class="card-title">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>
+                    Kontrol Manual
                 </h2>
-                <button id="btn-auto" class="btn ghost small" type="button">Kembali AUTO</button>
+                <button id="btn-auto" class="btn btn-ghost btn-sm" type="button">Kembali AUTO</button>
             </div>
-            <div class="panel-body" style="padding-top:10px">
+            <div class="card-body" style="padding-top:var(--space-3);">
                 <div class="switch-row">
                     <span class="label">Lampu pijar</span>
                     <label class="switch">
@@ -194,46 +239,46 @@
                         <span class="track"></span>
                     </label>
                 </div>
-                <p class="hint">Nyentuh saklar otomatis mindahin mode ke MANUAL, jadi perangkat nggak lagi ngikutin nilai sensor.</p>
-                <div class="row" style="border-top:1px solid var(--line-soft);border-bottom:0;margin-top:2px">
-                    <span class="label" style="font-size:12px">Aksi terakhir</span>
-                    <span class="value" id="last-action" style="text-transform:none;letter-spacing:0">Belum ada</span>
+                <p class="hint" style="margin:var(--space-3) 0 var(--space-2);">Menyentuh saklar otomatis memindahkan mode ke MANUAL — perangkat tidak lagi mengikuti nilai sensor.</p>
+                <div class="row" style="border-top:1px solid var(--color-card-border);border-bottom:0;margin-top:var(--space-2);padding-top:var(--space-2);">
+                    <span class="label" style="font-size:var(--text-xs)">Aksi terakhir</span>
+                    <span class="value" id="last-action" style="text-transform:none;letter-spacing:0;font-size:var(--text-sm);">Belum ada</span>
                 </div>
             </div>
         </article>
 
-        <article class="panel">
-            <div class="panel-head">
-                <h2 class="panel-title">
+        <article class="card">
+            <div class="card-head">
+                <h2 class="card-title">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
-                    Batas ambang
+                    Batas Ambang
                 </h2>
             </div>
-            <div class="panel-body" style="padding-top:12px">
-                <div class="field">
-                    <label for="in-tmax">Batas suhu (°C)</label>
-                    <input id="in-tmax" type="number" step="0.5" min="20" max="40" value="30">
-                    <p class="help">Suhu lewat batas &rarr; kipas nyala sendiri.</p>
+            <div class="card-body" style="padding-top:var(--space-3);">
+                <div class="field" style="margin-bottom:var(--space-4);">
+                    <label for="in-tmax" style="font-size:var(--text-xs);">Batas Suhu (°C)</label>
+                    <input id="in-tmax" type="number" step="0.5" min="20" max="40" value="30" class="input input-mono" style="font-size:var(--text-lg);text-align:center;">
+                    <p class="help" style="margin-top:var(--space-1);">Suhu melewati batas → kipas menyala otomatis.</p>
                 </div>
-                <div class="field">
-                    <label for="in-hmax">Batas kelembapan (%)</label>
-                    <input id="in-hmax" type="number" step="1" min="30" max="95" value="70">
-                    <p class="help">Kelembapan lewat batas &rarr; lampu nyala sendiri.</p>
+                <div class="field" style="margin-bottom:var(--space-4);">
+                    <label for="in-hmax" style="font-size:var(--text-xs);">Batas Kelembapan (%)</label>
+                    <input id="in-hmax" type="number" step="1" min="30" max="95" value="70" class="input input-mono" style="font-size:var(--text-lg);text-align:center;">
+                    <p class="help" style="margin-top:var(--space-1);">Kelembapan melewati batas → lampu menyala otomatis.</p>
                 </div>
-                <button id="btn-save" class="btn block" type="button">Simpan batas</button>
+                <button id="btn-save" class="btn btn-primary btn-block" type="button">Simpan Batas</button>
             </div>
         </article>
 
     </section>
 
-    <footer>
+    <footer style="margin-top:var(--space-6);padding-top:var(--space-4);border-top:1px solid var(--color-card-border);display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-4);justify-content:space-between;font-family:var(--font-mono);font-size:var(--text-xs);letter-spacing:var(--tracking-wide);text-transform:uppercase;color:var(--color-ink-subtle);">
         <span>Tubes Teknik Elektro · Telkom University</span>
-        <span><a href="kritik.html">Kasih kritik &amp; saran</a></span>
+        <span><a href="riwayat.html" style="color:var(--color-ink-muted);text-decoration:none;border-bottom:1px solid var(--color-card-border);">Lihat riwayat</a></span>
     </footer>
 
 </main>
 
-<div id="toast" aria-live="polite"><div class="box"></div></div>
+<div id="toast" class="toast" aria-live="polite"><div class="box"></div></div>
 
 <script src="assets/theme.js"></script>
 <script src="assets/dashboard.js"></script>

@@ -32,7 +32,7 @@
     <nav class="tabs" aria-label="Menu utama">
         <a href="ruang.html" aria-current="page">Ruang</a>
         <a href="index.html">Dashboard</a>
-        <a href="kritik.html">Kritik &amp; Saran</a>
+        <a href="riwayat.html">Riwayat</a>
     </nav>
 
     <button id="theme-toggle" class="theme-btn" type="button" aria-label="Ganti tema">
@@ -95,25 +95,6 @@
             </div>
 
             <p class="sys-note">Nilai dibangkitkan di browser, belum dari alat. Sumber data tinggal diganti ke MQTT tanpa mengubah tampilan.</p>
-        </section>
-
-        <section class="card card-energy" aria-label="Pemakaian energi">
-            <div class="card-head">
-                <h2 class="card-title">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/></svg>
-                    Energi
-                </h2>
-                <span class="tag">estimasi</span>
-            </div>
-
-            <div class="energy-val"><b id="energy-wh">0.0</b><span>Wh sesi ini</span></div>
-            <canvas class="energy-canvas" id="energy-canvas" aria-label="Grafik daya sesaat"></canvas>
-
-            <div class="sys-rows" style="margin-top:10px">
-                <div class="sys-row"><span>Lampu pijar</span><b id="energy-lamp">0 W</b></div>
-                <div class="sys-row"><span>Kipas DC</span><b id="energy-fan">0 W</b></div>
-            </div>
-            <p class="micro" style="margin-top:9px">60 W lampu · 18 W kipas maks</p>
         </section>
 
     </div>
@@ -250,11 +231,11 @@
 
         </div>
 
-        <section class="card card-chart" aria-label="Riwayat dua menit">
+        <section class="card card-chart" aria-label="Riwayat">
             <div class="card-head">
                 <h2 class="card-title">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 3 5-7 4 5"/></svg>
-                    Riwayat 2 menit
+                    Riwayat
                 </h2>
                 <div class="legend">
                     <span class="t"><i></i>Suhu</span>
@@ -390,7 +371,7 @@
 
 <footer class="foot">
     <span>Tubes Teknik Elektro · Telkom University — data simulasi, bukan pembacaan alat.</span>
-    <span><a href="index.html">Buka detail sensor</a> · <a href="kritik.html">Kasih kritik &amp; saran</a></span>
+    <span><a href="index.html">Buka detail sensor</a> · <a href="riwayat.html">Lihat riwayat</a></span>
 </footer>
 
 <div id="toast" aria-live="polite"><div class="box"></div></div>

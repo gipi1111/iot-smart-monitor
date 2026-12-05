@@ -1,11 +1,11 @@
 /* ============================================================
-   Dashboard: simulator sensor, gauge, grafik, kontrol.
+   Dashboard: simulator sensor, single SVG speedometer, chart, controls.
    ============================================================ */
 (function () {
     'use strict';
 
     var LS_KEY = 'ses-state-v2';
-    var MAX_POINTS = 60;      // 60 titik x 2 detik = 2 menit
+    var MAX_POINTS = 60;      // 60 points x 2 sec = 2 minutes
     var TICK_MS = 2000;
 
     var state = {
@@ -34,7 +34,7 @@
         toast._t = setTimeout(function () { el.classList.remove('show'); }, 2600);
     }
 
-    // ---------- persistensi ----------
+    // ---------- persistence ----------
     function load() {
         try {
             var raw = localStorage.getItem(LS_KEY);
@@ -45,7 +45,7 @@
             if (typeof s.auto === 'boolean') state.auto = s.auto;
             if (typeof s.lamp === 'boolean') state.lamp = s.lamp;
             if (typeof s.fan === 'boolean') state.fan = s.fan;
-        } catch (e) { /* storage penuh / private mode: jalan tanpa persist */ }
+        } catch (e) {}
     }
 
     function save() {
@@ -84,152 +84,136 @@
         if (hist.t.length > MAX_POINTS) { hist.t.shift(); hist.h.shift(); }
     }
 
-    // ---------- gauge ----------
-    var START = Math.PI * 0.75;   // 135°
-    var SWEEP = Math.PI * 1.5;    // 270°
+    // ---------- single speedometer (SVG) ----------
+    var MIN_TEMP = 20;
+    var MAX_TEMP = 35;
+    var SWEEP_DEG = 180;   // 180° arc (180 to 0 deg in SVG coords)
+    var START_DEG = 180;   // leftmost
+    var END_DEG = 0;       // rightmost
+    var R = 100;           // radius in viewBox units (240x240)
 
-    function gaugeColor(v, warn, danger) {
-        if (v >= danger) return cssVar('--hot');
-        if (v >= warn) return cssVar('--warn');
-        return cssVar('--accent');
+    function degToRad(d) { return d * Math.PI / 180; }
+
+    function valueToAngle(v) {
+        v = Math.min(MAX_TEMP, Math.max(MIN_TEMP, v));
+        var pct = (v - MIN_TEMP) / (MAX_TEMP - MIN_TEMP);
+        return START_DEG - pct * SWEEP_DEG;  // clockwise in SVG
     }
 
-    function drawGauge(canvas, opt) {
-        var dpr = window.devicePixelRatio || 1;
-        var w = canvas.clientWidth || 220;
-        var h = canvas.clientHeight || 170;
-        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-            canvas.width = Math.round(w * dpr);
-            canvas.height = Math.round(h * dpr);
+    function drawTicks() {
+        var g = $('dial-ticks');
+        if (!g) return;
+        g.innerHTML = '';
+
+        // 16 ticks: 0..15, every 4 is major (20, 25, 30, 35)
+        for (var i = 0; i <= 15; i++) {
+            var val = MIN_TEMP + (i / 15) * (MAX_TEMP - MIN_TEMP);
+            var angle = valueToAngle(val);
+            var rad = degToRad(angle);
+            var isMajor = i % 4 === 0;
+
+            var inner = isMajor ? 80 : 87;
+            var outer = 96;
+
+            var x1 = 120 + Math.cos(rad) * inner;
+            var y1 = 120 + Math.sin(rad) * inner;
+            var x2 = 120 + Math.cos(rad) * outer;
+            var y2 = 120 + Math.sin(rad) * outer;
+
+            var line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            line.setAttribute('x1', x1.toFixed(2));
+            line.setAttribute('y1', y1.toFixed(2));
+            line.setAttribute('x2', x2.toFixed(2));
+            line.setAttribute('y2', y2.toFixed(2));
+            line.setAttribute('class', 'dial-tick' + (isMajor ? ' major' : ''));
+            line.setAttribute('stroke', 'var(--color-ink-subtle)');
+            line.setAttribute('stroke-width', isMajor ? '2' : '1');
+            line.setAttribute('stroke-linecap', 'round');
+            g.appendChild(line);
+
+            if (isMajor) {
+                var labelR = 110;
+                var lx = 120 + Math.cos(rad) * labelR;
+                var ly = 120 + Math.sin(rad) * labelR + 3; // baseline adjust
+                var text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+                text.setAttribute('x', lx.toFixed(2));
+                text.setAttribute('y', ly.toFixed(2));
+                text.setAttribute('text-anchor', 'middle');
+                text.setAttribute('dominant-baseline', 'central');
+                text.setAttribute('fill', 'var(--color-ink-subtle)');
+                text.setAttribute('font-family', 'var(--font-mono)');
+                text.setAttribute('font-size', '9');
+                text.setAttribute('font-weight', '600');
+                text.setAttribute('letter-spacing', '0.08em');
+                text.textContent = Math.round(val).toString();
+                g.appendChild(text);
+            }
         }
-        var ctx = canvas.getContext('2d');
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, w, h);
-
-        // geometri: busur 270° + ruang buat penanda ambang di luar busur
-        var r = Math.min(w * 0.42, (h - 41) / 1.72);
-        var lw = Math.max(8, r * 0.14);
-        var cx = w / 2;
-        var cy = r + lw / 2 + 18;
-
-        var v = Math.min(opt.max, Math.max(opt.min, opt.value));
-        var pct = (v - opt.min) / (opt.max - opt.min);
-        var col = gaugeColor(opt.value, opt.warn, opt.danger);
-
-        // track
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, START, START + SWEEP);
-        ctx.lineWidth = lw;
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = cssVar('--line');
-        ctx.stroke();
-
-        // zona bahaya (dari ambang sampai maks) — tipis, biar kebaca sebagai skala
-        var tpct = (opt.threshold - opt.min) / (opt.max - opt.min);
-        if (tpct > 0.02 && tpct < 0.98) {
-            var ta0 = START + SWEEP * tpct;
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, ta0, START + SWEEP);
-            ctx.strokeStyle = cssVar('--zone');
-            ctx.stroke();
-        }
-
-        // nilai
-        if (pct > 0.002) {
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, START, START + SWEEP * pct);
-            ctx.strokeStyle = col;
-            ctx.stroke();
-        }
-
-        // tick
-        var steps = opt.steps || 10;
-        for (var i = 0; i <= steps; i++) {
-            var a = START + (SWEEP * i) / steps;
-            var major = i % 2 === 0;
-            var inner = r - (major ? 15 : 10);
-            var outer = r - 5;
-            ctx.beginPath();
-            ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
-            ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
-            ctx.lineWidth = major ? 1.6 : 1;
-            ctx.strokeStyle = major ? cssVar('--ink-3') : cssVar('--line');
-            ctx.stroke();
-        }
-
-        // penanda ambang
-        if (tpct > 0 && tpct < 1) {
-            var ta = START + SWEEP * tpct;
-            ctx.beginPath();
-            ctx.moveTo(cx + Math.cos(ta) * (r + lw / 2 + 4), cy + Math.sin(ta) * (r + lw / 2 + 4));
-            ctx.lineTo(cx + Math.cos(ta) * (r + lw / 2 + 9), cy + Math.sin(ta) * (r + lw / 2 + 9));
-            ctx.lineWidth = 2.5;
-            ctx.lineCap = 'round';
-            ctx.strokeStyle = cssVar('--hot');
-            ctx.stroke();
-
-            // titik di ujung penanda biar gampang ketemu mata
-            ctx.beginPath();
-            ctx.arc(cx + Math.cos(ta) * (r + lw / 2 + 13), cy + Math.sin(ta) * (r + lw / 2 + 13), 2.4, 0, Math.PI * 2);
-            ctx.fillStyle = cssVar('--hot');
-            ctx.fill();
-        }
-
-        // jarum: cuma di pita luar, biar nggak nabrak angka di tengah
-        var na = START + SWEEP * pct;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(na) * r * 0.34, cy + Math.sin(na) * r * 0.34);
-        ctx.lineTo(cx + Math.cos(na) * r * 0.82, cy + Math.sin(na) * r * 0.82);
-        ctx.lineWidth = 2.4;
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = cssVar('--ink');
-        ctx.stroke();
-
-        // poros
-        ctx.beginPath();
-        ctx.arc(cx, cy, Math.max(4, r * 0.055), 0, Math.PI * 2);
-        ctx.fillStyle = cssVar('--ink');
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(cx, cy, Math.max(1.4, r * 0.02), 0, Math.PI * 2);
-        ctx.fillStyle = cssVar('--panel');
-        ctx.fill();
-
-        // angka + satuan di bawah poros (area kosong busur 270°)
-        var bigFont = '600 ' + Math.round(r * 0.36) + 'px ui-monospace, Consolas, monospace';
-        var smallFont = '600 ' + Math.round(r * 0.15) + 'px ui-monospace, Consolas, monospace';
-        var num = opt.value.toFixed(opt.decimals);
-        ctx.font = bigFont;
-        var numW = ctx.measureText(num).width;
-        ctx.font = smallFont;
-        var unitW = ctx.measureText(opt.unit).width;
-        var baseY = cy + r * 0.52;
-        var startX = cx - (numW + 3 + unitW) / 2;
-
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
-        ctx.font = bigFont;
-        ctx.fillStyle = cssVar('--ink');
-        ctx.fillText(num, startX, baseY);
-        ctx.font = smallFont;
-        ctx.fillStyle = cssVar('--ink-3');
-        ctx.fillText(opt.unit, startX + numW + 3, baseY);
-
-        // min / max skala di ujung busur
-        ctx.font = '500 9.5px ui-monospace, Consolas, monospace';
-        ctx.fillStyle = cssVar('--ink-2');
-        ctx.textAlign = 'center';
-        var lr = r + 11;
-        ctx.fillText(String(opt.min), cx + Math.cos(START) * lr, cy + Math.sin(START) * lr + 3);
-        ctx.fillText(String(opt.max), cx + Math.cos(START + SWEEP) * lr, cy + Math.sin(START + SWEEP) * lr + 3);
     }
 
-    // ---------- grafik ----------
+    function updateDial() {
+        var avgTemp = (state.tLm + state.tDht) / 2;
+        var angle = valueToAngle(avgTemp);
+        var rad = degToRad(angle);
+
+        // update arc (stroke-dasharray)
+        var arc = $('dial-arc');
+        if (arc) {
+            var pct = (avgTemp - MIN_TEMP) / (MAX_TEMP - MIN_TEMP);
+            var totalLen = Math.PI * R; // half circle = PI * R
+            var activeLen = totalLen * pct;
+            arc.setAttribute('stroke-dasharray', activeLen.toFixed(2) + ', ' + totalLen.toFixed(2));
+        }
+
+        // update needle rotation
+        var needle = $('dial-needle');
+        if (needle) {
+            needle.setAttribute('transform', 'translate(120,120) rotate(' + angle.toFixed(2) + ')');
+        }
+
+        // update center value
+        var valEl = $('dial-val');
+        if (valEl) valEl.textContent = avgTemp.toFixed(1);
+
+        // update mode badge
+        var modeEl = $('dial-mode');
+        if (modeEl) {
+            modeEl.textContent = state.auto ? 'AUTO' : 'MANUAL';
+            modeEl.className = 'mode text-subtle text-xs tracking-widest' + (state.auto ? '' : ' text-amber');
+        }
+
+        // update cap
+        var capEl = $('dial-cap');
+        if (capEl) {
+            var status = gaugeStatus(avgTemp);
+            capEl.textContent = status[0];
+            capEl.className = 'cap text-subtle text-xs ' + status[1];
+        }
+
+        // update stat strip
+        if ($('stat-lm')) $('stat-lm').textContent = state.tLm.toFixed(1) + '°C';
+        if ($('stat-dht')) $('stat-dht').textContent = state.tDht.toFixed(1) + '°C';
+        if ($('stat-avg')) $('stat-avg').textContent = avgTemp.toFixed(1) + '°C';
+        if ($('stat-hum')) $('stat-hum').textContent = state.hum.toFixed(0) + '%';
+
+        // update diff
+        var diff = Math.abs(state.tLm - state.tDht);
+        if ($('diff-val')) $('diff-val').textContent = diff.toFixed(1);
+    }
+
+    function gaugeStatus(v) {
+        if (v >= state.tmax) return ['LEWAT BATAS', 'text-ember'];
+        if (v >= state.tmax - 2) return ['MENDEKATI BATAS', 'text-amber'];
+        return ['NORMAL', 'text-emerald'];
+    }
+
+    // ---------- chart ----------
     var canvas = $('chart');
-    var ctx = canvas.getContext('2d');
+    var ctx = canvas ? canvas.getContext('2d') : null;
     var hoverX = null;
 
     function fitCanvas() {
+        if (!canvas) return;
         var dpr = window.devicePixelRatio || 1;
         var w = canvas.clientWidth || 600;
         var h = canvas.clientHeight || 200;
@@ -239,12 +223,12 @@
     }
 
     function drawChart() {
+        if (!ctx) return;
         var w = canvas.clientWidth || 600;
         var h = canvas.clientHeight || 200;
         var M = { l: 34, r: 40, t: 10, b: 22 };
         var pw = Math.max(10, w - M.l - M.r);
         var ph = Math.max(10, h - M.t - M.b);
-        // 5 garis bantu: suhu 20–40 (step 5), RH 35–95 (step 15) -> label bulat semua
         var tMin = 20, tMax = 40, hMin = 35, hMax = 95;
 
         ctx.clearRect(0, 0, w, h);
@@ -323,7 +307,7 @@
         var tPts = series(hist.t, tMin, tMax, hot, 'rgba(168,69,44,.10)');
         var hPts = series(hist.h, hMin, hMax, cool, 'rgba(43,100,136,.08)');
 
-        // crosshair saat disentuh / di-hover
+        // crosshair
         if (hoverX !== null && hoverX >= M.l && hoverX <= M.l + pw) {
             var idx = Math.round(((hoverX - M.l) / pw) * (MAX_POINTS - 1));
             idx = Math.max(0, Math.min(hist.t.length - 1, idx));
@@ -359,7 +343,8 @@
             var bx = Math.min(Math.max(tPts[idx][0] - tw / 2, M.l), M.l + pw - tw);
             ctx.fillStyle = cssVar('--ink');
             ctx.beginPath();
-            ctx.roundRect ? ctx.roundRect(bx, M.t, tw, 18, 4) : ctx.rect(bx, M.t, tw, 18);
+            if (ctx.roundRect) ctx.roundRect(bx, M.t, tw, 18, 4);
+            else ctx.rect(bx, M.t, tw, 18);
             ctx.fill();
             ctx.fillStyle = cssVar('--panel');
             ctx.textAlign = 'center';
@@ -368,64 +353,33 @@
     }
 
     // ---------- render ----------
-    var gauges = {};
-
-    function gaugeState(v, warn, danger) {
-        if (v >= danger) return ['LEWAT BATAS', 'over'];
-        if (v >= warn) return ['MENDEKATI BATAS', 'warn'];
-        return ['NORMAL', 'normal'];
-    }
-
     function render() {
-        var tLm = state.tLm, tDht = state.tDht, hum = state.hum;
+        // update dial (single speedometer)
+        updateDial();
 
-        // kartu angka (dipakai kalau gauge belum siap)
-        if ($('temp-lm')) $('temp-lm').textContent = tLm.toFixed(1);
-        if ($('temp-dht')) $('temp-dht').textContent = tDht.toFixed(1);
-        if ($('hum')) $('hum').textContent = hum.toFixed(0);
+        // status panel
+        var dashTemp = $('dash-temp');
+        if (dashTemp) dashTemp.textContent = ((state.tLm + state.tDht) / 2).toFixed(1) + '°C';
 
-        // gauge LM35
-        drawGauge(gauges.lm, {
-            value: tLm, min: 20, max: 40, unit: '°C', decimals: 1,
-            warn: state.tmax - 2, danger: state.tmax, threshold: state.tmax, steps: 10
-        });
-        // gauge DHT22 suhu
-        drawGauge(gauges.dht, {
-            value: tDht, min: 20, max: 40, unit: '°C', decimals: 1,
-            warn: state.tmax - 2, danger: state.tmax, threshold: state.tmax, steps: 10
-        });
-        // gauge kelembapan
-        drawGauge(gauges.hum, {
-            value: hum, min: 30, max: 95, unit: '%', decimals: 0,
-            warn: state.hmax - 5, danger: state.hmax, threshold: state.hmax, steps: 13
-        });
+        var dashHum = $('dash-hum');
+        if (dashHum) dashHum.textContent = state.hum.toFixed(0) + '%';
 
-        var s1 = gaugeState(tLm, state.tmax - 2, state.tmax);
-        var s2 = gaugeState(tDht, state.tmax - 2, state.tmax);
-        var s3 = gaugeState(hum, state.hmax - 5, state.hmax);
-
-        [['lm', s1], ['dht', s2], ['hum', s3]].forEach(function (p) {
-            var el = $('state-' + p[0]);
-            if (!el) return;
-            el.textContent = p[1][0];
-            el.className = 'state ' + p[1][1];
-        });
-
-        // status perangkat
         var lampEl = $('lamp-status');
         if (lampEl) {
             lampEl.textContent = state.lamp ? 'ON' : 'OFF';
-            lampEl.className = 'value ' + (state.lamp ? 'on' : 'off');
+            lampEl.className = 'value badge badge-warn';
         }
+
         var fanEl = $('fan-status');
         if (fanEl) {
             fanEl.textContent = state.fan ? 'ON' : 'OFF';
-            fanEl.className = 'value ' + (state.fan ? 'on' : 'off');
+            fanEl.className = 'value badge badge-cool';
         }
+
         var autoEl = $('auto-status');
         if (autoEl) {
             autoEl.textContent = state.auto ? 'AUTO' : 'MANUAL';
-            autoEl.className = 'value ' + (state.auto ? 'auto' : 'manual');
+            autoEl.className = 'value badge ' + (state.auto ? 'badge-normal' : 'badge-warn');
         }
 
         if ($('sw-lamp')) $('sw-lamp').checked = state.lamp;
@@ -434,18 +388,19 @@
             $('last-update').textContent = new Date().toLocaleTimeString('en-GB', { hour12: false });
         }
 
-        // ringkasan grafik
-        if ($('stat-min')) {
+        // chart summary
+        if (hist.t.length > 0 && $('stat-min')) {
             $('stat-min').textContent = Math.min.apply(null, hist.t).toFixed(1) + ' °C';
             $('stat-max').textContent = Math.max.apply(null, hist.t).toFixed(1) + ' °C';
-            $('stat-avg').textContent = (hist.t.reduce(function (a, b) { return a + b; }, 0) / hist.t.length).toFixed(1) + ' °C';
-            $('stat-hum').textContent = hum.toFixed(0) + ' %';
+            var avg = hist.t.reduce(function (a, b) { return a + b; }, 0) / hist.t.length;
+            $('stat-avg').textContent = avg.toFixed(1) + ' °C';
+            $('stat-hum').textContent = state.hum.toFixed(0) + ' %';
         }
 
         drawChart();
     }
 
-    // ---------- event ----------
+    // ---------- events ----------
     function setAction(txt) {
         if ($('last-action')) $('last-action').textContent = txt;
     }
@@ -503,69 +458,37 @@
             render();
         });
 
-        // crosshair grafik
-        function pos(e) {
-            var r = canvas.getBoundingClientRect();
-            var x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
-            return x;
+        // chart crosshair
+        if (canvas) {
+            function pos(e) {
+                var r = canvas.getBoundingClientRect();
+                var x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+                return x;
+            }
+            canvas.addEventListener('pointermove', function (e) { hoverX = pos(e); drawChart(); });
+            canvas.addEventListener('pointerdown', function (e) { hoverX = pos(e); drawChart(); });
+            canvas.addEventListener('pointerleave', function () { hoverX = null; drawChart(); });
         }
 
-        canvas.addEventListener('pointermove', function (e) { hoverX = pos(e); drawChart(); });
-        canvas.addEventListener('pointerdown', function (e) { hoverX = pos(e); drawChart(); });
-        canvas.addEventListener('pointerleave', function () { hoverX = null; drawChart(); });
-
-        // tema berubah -> gambar ulang
+        // theme change -> re-render
         window.__onThemeChange = function () { render(); };
-    }
-
-    // ---------- indikator geser gauge (mobile) ----------
-    function gaugeDots() {
-        var strip = document.querySelector('.gauges');
-        var box = document.querySelector('.gauge-dots');
-        if (!strip || !box) return;
-        var cards = [].slice.call(strip.children);
-        box.innerHTML = cards.map(function (_, i) {
-            return '<i' + (i === 0 ? ' class="on"' : '') + '></i>';
-        }).join('');
-        var dots = [].slice.call(box.children);
-        var raf = 0;
-
-        function sync() {
-            var mid = strip.scrollLeft + strip.clientWidth / 2;
-            var best = 0;
-            var bestD = Infinity;
-            cards.forEach(function (c, i) {
-                var d = Math.abs(c.offsetLeft + c.offsetWidth / 2 - mid);
-                if (d < bestD) { bestD = d; best = i; }
-            });
-            dots.forEach(function (d, i) { d.className = i === best ? 'on' : ''; });
-        }
-
-        strip.addEventListener('scroll', function () {
-            if (raf) return;
-            raf = requestAnimationFrame(function () { raf = 0; sync(); });
-        }, { passive: true });
-        window.addEventListener('resize', sync);
-        sync();
     }
 
     // ---------- boot ----------
     function boot() {
         load();
 
-        gauges.lm = $('gauge-lm');
-        gauges.dht = $('gauge-dht');
-        gauges.hum = $('gauge-hum');
-
+        // init inputs
         if ($('in-tmax')) $('in-tmax').value = state.tmax;
         if ($('in-hmax')) $('in-hmax').value = state.hmax;
 
+        // warm up history
         for (var i = 0; i < MAX_POINTS; i++) step();
 
+        drawTicks();
         fitCanvas();
         bind();
         render();
-        gaugeDots();
 
         setInterval(function () { step(); render(); }, TICK_MS);
         setInterval(function () {
