@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ruang — Smart Environment System</title>
+<meta name="description" content="Tampilan bento ruang: suhu, kelembapan, lampu, kipas, dan ambang otomatis dari simulator ESP32.">
+<link rel="stylesheet" href="assets/ruang.css">
+<script>
+/* tema dipasang sebelum render biar nggak kedip; halaman ini default gelap */
+(function () {
+    try {
+        var t = localStorage.getItem('ses-theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {}
+})();
+</script>
+</head>
+<body>
+
+<header class="top">
+    <a class="brand" href="ruang.html">
+        <span class="brand-mark">SES</span>
+        <span class="brand-txt">
+            <b>Smart Environment</b>
+            <span>Ruang · Lab Elektro</span>
+        </span>
+    </a>
+
+    <span class="date-chip" id="today">—</span>
+
+    <nav class="tabs" aria-label="Menu utama">
+        <a href="ruang.html" aria-current="page">Ruang</a>
+        <a href="index.html">Dashboard</a>
+        <a href="kritik.html">Kritik &amp; Saran</a>
+    </nav>
+
+    <button id="theme-toggle" class="theme-btn" type="button" aria-label="Ganti tema">
+        <svg data-icon="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg data-icon="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <span class="lbl">Terang</span>
+    </button>
+</header>
+
+<main class="board">
+
+    <!-- ================= kolom kiri ================= -->
+    <div class="col col-left">
+
+        <section class="card card-env" aria-label="Kondisi ruang">
+            <div class="card-head">
+                <h2 class="card-title">Ruang</h2>
+                <span class="dot" id="env-dot" title="Sensor mengirim data"></span>
+            </div>
+
+            <div class="env-figure">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="sunG" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0" stop-color="#ffd977"/><stop offset="1" stop-color="#f5a623"/>
+                        </linearGradient>
+                        <linearGradient id="cloudG" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0" stop-color="#ffffff" stop-opacity=".92"/>
+                            <stop offset="1" stop-color="#b9bcc6" stop-opacity=".75"/>
+                        </linearGradient>
+                    </defs>
+                    <circle cx="42" cy="20" r="10" fill="url(#sunG)"/>
+                    <path d="M12 44a8 8 0 0 1 1.4-15.9 12 12 0 0 1 22.4-2.6A9 9 0 0 1 46 44z" fill="url(#cloudG)"/>
+                    <path d="M12 50h34" stroke="#8a8f9b" stroke-width="2.4" stroke-linecap="round" opacity=".45"/>
+                </svg>
+
+                <div>
+                    <div class="env-temp num"><span id="env-temp">28.1</span><span class="u">°C</span></div>
+                    <p class="env-sub" id="env-desc">Lembap, gerah kalau lama di dalam.</p>
+                </div>
+            </div>
+
+            <div class="env-line">
+                <span>Kelembapan <b id="env-hum">64%</b></span>
+                <span>Terasa <b id="env-feel">31°</b></span>
+            </div>
+        </section>
+
+        <section class="card card-system" aria-label="Status sistem">
+            <div class="card-head">
+                <h2 class="card-title">Sistem</h2>
+                <span class="pill"><i></i>simulasi</span>
+            </div>
+
+            <div class="sys-rows">
+                <div class="sys-row"><span>Uptime</span><b class="mono" id="uptime">00:00:00</b></div>
+                <div class="sys-row"><span>Update terakhir</span><b class="mono" id="last-update">--:--:--</b></div>
+                <div class="sys-row"><span>Mode</span><b id="mode-txt">AUTO</b></div>
+                <div class="sys-row"><span>Ambang</span><b id="thr-txt">30 °C · 70 %</b></div>
+            </div>
+
+            <p class="sys-note">Nilai dibangkitkan di browser, belum dari alat. Sumber data tinggal diganti ke MQTT tanpa mengubah tampilan.</p>
+        </section>
+
+        <section class="card card-energy" aria-label="Pemakaian energi">
+            <div class="card-head">
+                <h2 class="card-title">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/></svg>
+                    Energi
+                </h2>
+                <span class="tag">estimasi</span>
+            </div>
+
+            <div class="energy-val"><b id="energy-wh">0.0</b><span>Wh sesi ini</span></div>
+            <canvas class="energy-canvas" id="energy-canvas" aria-label="Grafik daya sesaat"></canvas>
+
+            <div class="sys-rows" style="margin-top:10px">
+                <div class="sys-row"><span>Lampu pijar</span><b id="energy-lamp">0 W</b></div>
+                <div class="sys-row"><span>Kipas DC</span><b id="energy-fan">0 W</b></div>
+            </div>
+            <p class="micro" style="margin-top:9px">60 W lampu · 18 W kipas maks</p>
+        </section>
+
+    </div>
+
+    <!-- ================= kolom tengah ================= -->
+    <div class="col col-mid">
+
+        <section class="card card-light" id="light-card" aria-label="Kontrol lampu">
+            <div class="card-head">
+                <h2 class="card-title">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.6V17h8v-2.4A7 7 0 0 0 12 2z"/></svg>
+                    Pencahayaan
+                </h2>
+                <span class="dot" id="lamp-dot" title="Lampu pijar"></span>
+            </div>
+
+            <div class="lamp-stage" aria-hidden="true">
+                <svg viewBox="0 0 200 250">
+                    <defs>
+                        <linearGradient id="shadeG" x1="0" y1="0" x2="1" y2="0">
+                            <stop offset="0" stop-color="#3d3d48"/>
+                            <stop offset=".5" stop-color="#23232b"/>
+                            <stop offset="1" stop-color="#14141a"/>
+                        </linearGradient>
+                        <linearGradient id="beamG" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0" stop-color="#ffc861" stop-opacity=".40"/>
+                            <stop offset=".55" stop-color="#f5a623" stop-opacity=".12"/>
+                            <stop offset="1" stop-color="#f5a623" stop-opacity="0"/>
+                        </linearGradient>
+                        <radialGradient id="bulbGlow">
+                            <stop offset="0" stop-color="#ffe6b3" stop-opacity=".55"/>
+                            <stop offset=".55" stop-color="#ffc861" stop-opacity=".16"/>
+                            <stop offset="1" stop-color="#ffc861" stop-opacity="0"/>
+                        </radialGradient>
+                    </defs>
+
+                    <path class="beam" d="M84 104 L20 250 H180 L116 104 Z" fill="url(#beamG)"/>
+                    <circle class="beam" cx="100" cy="112" r="74" fill="url(#bulbGlow)"/>
+
+                    <line x1="100" y1="0" x2="100" y2="46" stroke="#2f2f38" stroke-width="2.5"/>
+                    <ellipse cx="100" cy="46" rx="30" ry="4.5" fill="#2b2b34"/>
+                    <path d="M66 46 H134 L118 96 H82 Z" fill="url(#shadeG)" stroke="rgba(255,255,255,.07)"/>
+                    <ellipse cx="100" cy="96" rx="18" ry="4" fill="#0c0c10" opacity=".85"/>
+                    <line x1="100" y1="96" x2="100" y2="104" stroke="#3a3a44" stroke-width="2"/>
+                    <circle class="bulb-core" cx="100" cy="113" r="15"/>
+                    <circle cx="100" cy="113" r="15" fill="none" stroke="rgba(255,255,255,.08)"/>
+                </svg>
+            </div>
+
+            <div class="light-side">
+                <div>
+                    <div class="bright-row">
+                        <div class="ring">
+                            <svg viewBox="0 0 100 100" aria-hidden="true">
+                                <circle cx="50" cy="50" r="43" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="6"/>
+                                <circle id="bright-arc" cx="50" cy="50" r="43" fill="none"
+                                        stroke="url(#ringGrad)" stroke-width="6" stroke-linecap="round"
+                                        transform="rotate(-90 50 50)"
+                                        stroke-dasharray="270 270" stroke-dashoffset="70"/>
+                                <defs>
+                                    <linearGradient id="ringGrad" x1="0" y1="1" x2="1" y2="0">
+                                        <stop offset="0" stop-color="#ff5a3c"/>
+                                        <stop offset=".2" stop-color="#ffa62b"/>
+                                        <stop offset=".4" stop-color="#ffe94a"/>
+                                        <stop offset=".58" stop-color="#5ee38a"/>
+                                        <stop offset=".76" stop-color="#3fd0e0"/>
+                                        <stop offset=".9" stop-color="#4a8dff"/>
+                                        <stop offset="1" stop-color="#a46bff"/>
+                                    </linearGradient>
+                                </defs>
+                            </svg>
+                            <div class="ring-val"><span id="bright-val">80</span><span>%</span></div>
+                        </div>
+
+                        <div class="bright-meta">
+                            <span class="lbl">Intensitas</span>
+                            <span class="state off" id="lamp-state">Mati</span>
+                            <span class="lbl" id="lamp-power">0 W</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="slider">
+                    <input id="bright" type="range" min="0" max="100" step="1" value="80"
+                           aria-label="Intensitas lampu" style="--fill:80%">
+                </div>
+
+                <div class="chips" role="group" aria-label="Preset pencahayaan">
+                    <button class="chip" type="button" data-scene="santai" aria-pressed="true">Santai</button>
+                    <button class="chip" type="button" data-scene="fokus" aria-pressed="false">Fokus</button>
+                    <button class="chip" type="button" data-scene="terang" aria-pressed="false">Terang</button>
+                    <button class="chip" type="button" id="lamp-toggle">Matikan</button>
+                </div>
+            </div>
+        </section>
+
+        <div class="mini">
+
+            <section class="card" aria-label="Suhu LM35">
+                <div class="card-head">
+                    <h2 class="card-title">LM35</h2>
+                    <span class="state-chip normal" id="lm-state">normal</span>
+                </div>
+                <div class="mini-val"><span id="lm-val">27.8</span><small>°C</small></div>
+                <p class="mini-sub">selisih <b id="lm-diff" style="color:var(--amber-2)">−0.3°</b> vs DHT</p>
+                <canvas class="spark" id="spark-lm" aria-hidden="true"></canvas>
+            </section>
+
+            <section class="card" aria-label="Suhu dan kelembapan DHT22">
+                <div class="card-head">
+                    <h2 class="card-title">DHT22</h2>
+                    <span class="state-chip normal" id="dht-state">normal</span>
+                </div>
+                <div class="mini-val"><span id="dht-val">28.1</span><small>°C</small></div>
+                <p class="mini-sub">kelembapan <b id="dht-hum" style="color:var(--ink-2)">64%</b></p>
+                <canvas class="spark" id="spark-dht" aria-hidden="true"></canvas>
+            </section>
+
+            <section class="card" id="fan-card" aria-label="Kipas DC">
+                <div class="card-head">
+                    <h2 class="card-title">Kipas DC</h2>
+                    <button class="chip chip-power" type="button" id="fan-power" aria-pressed="false">Off</button>
+                </div>
+
+                <div class="mini-val"><span id="fan-pct">66</span><small>%</small></div>
+                <p class="mini-sub" id="fan-sub">berputar sedang</p>
+
+                <div class="chips">
+                    <button class="chip" type="button" data-speed="1" aria-pressed="false">Lambat</button>
+                    <button class="chip" type="button" data-speed="2" aria-pressed="true">Sedang</button>
+                    <button class="chip" type="button" data-speed="3" aria-pressed="false">Cepat</button>
+                </div>
+            </section>
+
+        </div>
+
+        <section class="card card-chart" aria-label="Riwayat dua menit">
+            <div class="card-head">
+                <h2 class="card-title">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 3 5-7 4 5"/></svg>
+                    Riwayat 2 menit
+                </h2>
+                <div class="legend">
+                    <span class="t"><i></i>Suhu</span>
+                    <span class="h"><i></i>RH</span>
+                </div>
+            </div>
+
+            <div class="chart-wrap">
+                <canvas id="chart" aria-label="Grafik suhu dan kelembapan"></canvas>
+            </div>
+
+            <div class="chart-foot">
+                <span>min <b id="ch-min">–</b></span>
+                <span>maks <b id="ch-max">–</b></span>
+                <span>rata-rata <b id="ch-avg">–</b></span>
+                <span style="margin-left:auto">ambang <b id="ch-thr">30 °C</b></span>
+            </div>
+        </section>
+
+    </div>
+
+    <!-- ================= kolom kanan ================= -->
+    <div class="col col-right">
+
+        <section class="card card-climate" aria-label="Otomasi iklim">
+            <div class="card-head">
+                <h2 class="card-title">Otomasi iklim</h2>
+                <span class="dot" id="auto-dot" title="Mode otomatis"></span>
+            </div>
+
+            <div class="dial-wrap">
+                <svg id="dial-svg" viewBox="0 0 240 240"
+                     role="slider" tabindex="0" aria-label="Ambang suhu kipas"
+                     aria-valuemin="20" aria-valuemax="35" aria-valuenow="30" aria-valuetext="30 derajat">
+                    <defs>
+                        <linearGradient id="dialGrad" x1="0" y1="1" x2="1" y2="0">
+                            <stop offset="0" stop-color="#3f7fc4"/>
+                            <stop offset=".5" stop-color="#7cc4ff"/>
+                            <stop offset="1" stop-color="#ffb347"/>
+                        </linearGradient>
+                        <linearGradient id="needleGrad" x1="0" y1="1" x2="0" y2="0">
+                            <stop offset="0" stop-color="#ff7a2e"/>
+                            <stop offset="1" stop-color="#ffe0b8"/>
+                        </linearGradient>
+                        <radialGradient id="wellGrad" cx=".5" cy=".74" r=".8">
+                            <stop offset="0" stop-color="#1b232d"/>
+                            <stop offset="1" stop-color="#0c1116"/>
+                        </radialGradient>
+                    </defs>
+
+                    <path class="dial-well" d="M20 140 A100 100 0 0 1 220 140 Z" fill="url(#wellGrad)"/>
+                    <path class="dial-track" d="M20 140 A100 100 0 0 1 220 140"/>
+                    <path class="dial-arc" id="dial-arc" d="M20 140 A100 100 0 0 1 220 140"/>
+                    <g class="dial-ticks" id="dial-ticks"></g>
+
+                    <g id="dial-needle" class="dial-needle">
+                        <path d="M0 -74 L4.2 -6 L3 12 L-3 12 L-4.2 -6 Z"/>
+                    </g>
+                    <circle class="dial-hub" cx="120" cy="140" r="9.5"/>
+                    <circle class="dial-hub-dot" cx="120" cy="140" r="3.2"/>
+                </svg>
+
+                <div class="dial-center">
+                    <span class="mode" id="dial-mode">otomatis</span>
+                    <span class="val num"><span id="dial-val">30</span><i>°C</i></span>
+                    <span class="cap">ambang kipas</span>
+                </div>
+            </div>
+
+            <div class="seg" role="group" aria-label="Mode kontrol">
+                <button type="button" data-mode="auto" aria-pressed="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.4"/></svg>
+                    Auto
+                </button>
+                <button type="button" data-mode="manual" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9M10 20V4M16 20v-7M22 20v-4"/></svg>
+                    Manual
+                </button>
+                <button type="button" data-mode="off" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+                    Mati
+                </button>
+            </div>
+
+            <div class="stat-strip">
+                <div>
+                    <span class="k">RH ambang</span>
+                    <span class="v" id="st-rh">70 %</span>
+                </div>
+                <div>
+                    <span class="k">Daya</span>
+                    <span class="v" id="st-power">0 W</span>
+                </div>
+                <div>
+                    <span class="k">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                        Uptime
+                    </span>
+                    <span class="v num" id="st-uptime">00:00</span>
+                </div>
+            </div>
+        </section>
+
+        <section class="card card-log" aria-label="Log otomasi">
+            <div class="card-head">
+                <h2 class="card-title">Log otomasi</h2>
+                <span class="micro">sesi ini</span>
+            </div>
+            <div class="log-rows is-empty" id="log-rows">
+                <p class="log-empty">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></svg>
+                    <span>Belum ada aksi otomatis</span>
+                    <small>Kipas &amp; lampu yang menyala karena ambang akan tercatat di sini.</small>
+                </p>
+            </div>
+
+            <div class="wait">
+                <div class="wait-top">
+                    <span>Suhu sekarang</span>
+                    <b id="wait-txt">28.3 °C</b>
+                </div>
+                <div class="bar"><i id="wait-fill"></i><u id="wait-mark"></u></div>
+                <div class="wait-foot">
+                    <span>ambang kipas <b id="wait-amb">30 °C</b></span>
+                    <span id="wait-gap">kurang 1.7 °C</span>
+                </div>
+            </div>
+        </section>
+
+    </div>
+
+</main>
+
+<footer class="foot">
+    <span>Tubes Teknik Elektro · Telkom University — data simulasi, bukan pembacaan alat.</span>
+    <span><a href="index.html">Buka detail sensor</a> · <a href="kritik.html">Kasih kritik &amp; saran</a></span>
+</footer>
+
+<div id="toast" aria-live="polite"><div class="box"></div></div>
+
+<script src="assets/theme.js"></script>
+<script src="assets/ruang.js"></script>
+</body>
+</html>
