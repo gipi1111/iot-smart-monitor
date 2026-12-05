@@ -128,13 +128,10 @@
         var tpct = (opt.threshold - opt.min) / (opt.max - opt.min);
         if (tpct > 0.02 && tpct < 0.98) {
             var ta0 = START + SWEEP * tpct;
-            ctx.save();
-            ctx.globalAlpha = 0.3;
             ctx.beginPath();
             ctx.arc(cx, cy, r, ta0, START + SWEEP);
-            ctx.strokeStyle = cssVar('--hot');
+            ctx.strokeStyle = cssVar('--zone');
             ctx.stroke();
-            ctx.restore();
         }
 
         // nilai

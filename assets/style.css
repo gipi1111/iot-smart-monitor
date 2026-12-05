@@ -18,6 +18,7 @@
     --accent-soft: #d5e7e2;
     --hot: #a8452c;
     --hot-soft: #f2dcd3;
+    --zone: rgba(168, 69, 44, .34);
     --cool: #2b6488;
     --cool-soft: #d9e5ee;
     --warn: #96701a;
@@ -45,6 +46,7 @@
     --accent-soft: #16302c;
     --hot: #f08a6c;
     --hot-soft: #34201a;
+    --zone: rgba(240, 138, 108, .26);
     --cool: #7fb4d6;
     --cool-soft: #182832;
     --warn: #dfb457;
@@ -839,7 +841,7 @@ footer a:hover { color: var(--ink); border-color: var(--ink-3); }
     .notice .more { display: none; }
 
     .theme-btn .lbl { display: none; }
-    .theme-btn { width: 44px; height: 44px; padding: 0; justify-content: center; }
+    .theme-btn { width: 44px; height: 44px; padding: 0; margin-left: auto; justify-content: center; }
     .theme-btn svg { width: 18px; height: 18px; }
 
     /* gauge jadi strip yang bisa digeser, bukan 3 kartu numpuk ke bawah */
