@@ -1,796 +1,574 @@
 /* ============================================================
-   Ruang: simulator + kontrol untuk halaman bento.
-   State perangkat berbagi kunci dengan dashboard.js (ses-state-v2),
-   jadi lampu/kipas/ambang tetap sinkron antar halaman.
+   RUANG — High-density control panel logic
+   Matches new compact HTML structure
    ============================================================ */
+
 (function () {
     'use strict';
 
-    var SHARED = 'ses-state-v2';
-    var LOCAL = 'ses-ruang-v1';
-    var MAX_POINTS = 60;        // 60 x 2 s = 2 menit
-    var TICK_MS = 2000;
+    /* ---- Shared state keys ---- */
+    const STATE_KEY = 'ses-state-v2';
+    const RUANG_KEY = 'ses-ruang-v1';
+    const TICK_MS = 2000;
+    const MAX_POINTS = 60; // 2 minutes @ 2s
 
-    var state = {
-        tLm: 27.8, tDht: 28.1, hum: 64,
-        lamp: false, fan: false, auto: true,
-        tmax: 30, hmax: 70
+    /* ---- Simulator constants ---- */
+    const BASE_TEMP = 28.5;
+    const TEMP_AMPL = 1.8;
+    const BASE_HUM = 62;
+    const HUM_AMPL = 6;
+    const NOISE_T = 0.35;
+    const NOISE_H = 1.2;
+
+    const MIN_TEMP = 20, MAX_TEMP = 35;
+    const MIN_HUM = 30, MAX_HUM = 95;
+
+    /* ---- Power model (Watts) ---- */
+    const P_LAMP_MAX = 12; // 12W at 100%
+    const P_FAN = [0, 8, 12, 18]; // off, low, med, high
+
+    /* ---- State ---- */
+    let state = {
+        tmax: 30, hmax: 70,
+        lamp: 0, fan: 0, auto: 1,
+        bright: 80, fanSpeed: 2, scene: 'santai',
+        energyWh: 0,
+        tLm: 27.8, tDht: 28.1, hum: 64
     };
+    let ruang = { bright: 80, speed: 2, scene: 'santai' };
+    let history = { temp: [], hum: [], time: [] };
+    let logs = [];
+    let tick = 0;
+    let startTs = Date.now();
 
-    var local = { bright: 80, speed: 2, scene: 'santai' };
+    /* ---- DOM cache ---- */
+    const $ = (id) => document.getElementById(id);
+    const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+    const els = {};
 
-    var hist = { t: [], h: [], p: [], lm: [] };
-    var energy = { wh: 0 };
-    var log = [];
-    var booting = true;
-    var tick = 0;
-    var startTs = Date.now();
-    var lastUpdate = new Date();
+    function cacheElements() {
+        // Top bar
+        els.modePill = $('mode-pill');
+        els.stTemp = $('st-temp');
+        els.stHum = $('st-hum');
+        els.stFeel = $('st-feel');
+        els.stPower = $('st-power');
+        els.today = $('today');
 
-    function $(id) { return document.getElementById(id); }
-    function nf(n, d) { return Number(n).toFixed(d); }
+        // Gauges
+        els.gtVal = $('gt-val'); els.gtLm = $('gt-lm'); els.gtDht = $('gt-dht');
+        els.ghVal = $('gh-val'); els.ghFeel = $('gh-feel'); els.ghThr = $('gh-thr');
+        els.gthrVal = $('gthr-val'); els.gthrMode = $('gthr-mode');
+        els.gaugeTempArc = $('gauge-temp-arc');
+        els.gaugeHumArc = $('gauge-hum-arc');
+        els.gaugeThrArc = $('gauge-thr-arc');
+        els.gaugeTempNeedle = $('gauge-temp-needle');
+        els.gaugeHumNeedle = $('gauge-hum-needle');
+        els.gaugeThrNeedle = $('gauge-thr-needle');
+        els.gaugeTempTicks = $('gauge-temp-ticks');
+        els.gaugeHumTicks = $('gauge-hum-ticks');
+        els.gaugeThrTicks = $('gauge-thr-ticks');
 
-    function cssVar(name) {
-        return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        // Lamp
+        els.lampInd = $('lamp-ind');
+        els.lampStateTxt = $('lamp-state-txt');
+        els.knobVal = $('knob-val');
+        els.knobArc = $('knob-arc');
+        els.lampPct = $('lamp-pct');
+        els.lampWatt = $('lamp-watt');
+        els.lampScene = $('lamp-scene');
+        els.lampSlider = $('lamp-slider');
+        els.lampToggle = $('lamp-toggle');
+        els.lampPresets = $$('lamp-presets .btn[data-scene]');
+
+        // Fan
+        els.fanInd = $('fan-ind');
+        els.fanStateTxt = $('fan-state-txt');
+        els.fanVisual = $('fan-visual');
+        els.fanBlades = $('fan-visual')?.querySelector('.fan-blades');
+        els.fanPct = $('fan-pct');
+        els.fanWatt = $('fan-watt');
+        els.fanStatus = $('fan-status');
+        els.fanSpeeds = $$('fan-speeds .btn[data-speed]');
+        els.fanToggle = $('fan-toggle');
+
+        // Auto
+        els.autoInd = $('auto-ind');
+        els.autoStateTxt = $('auto-state-txt');
+        els.autoSegs = $$('.seg-btn[data-mode]');
+        els.autoTmax = $('auto-tmax');
+        els.autoHmax = $('auto-hmax');
+        els.autoTmaxIn = $('auto-tmax-in');
+        els.autoHmaxIn = $('auto-hmax-in');
+
+        // Chart
+        els.chartCanvas = $('chart');
+        els.chMin = $('ch-min');
+        els.chMax = $('ch-max');
+        els.chAvg = $('ch-avg');
+
+        // Log
+        els.logList = $('log-list');
+
+        // Sensor table
+        els.sLm = $('s-lm');
+        els.sLmChip = $('s-lm-chip');
+        els.sLmDiff = $('s-lm-diff');
+        els.sDht = $('s-dht');
+        els.sDhtHum = $('s-dht-hum');
+        els.sDhtChip = $('s-dht-chip');
+        els.sparkLm = $('spark-lm');
+        els.sparkDht = $('spark-dht');
+        els.sparkHum = $('spark-hum');
+
+        // Energy
+        els.eWh = $('e-wh');
+        els.eLamp = $('e-lamp');
+        els.eFan = $('e-fan');
+        els.energyChart = $('energy-chart');
     }
 
-    function toast(msg) {
-        var el = $('toast');
-        if (!el) return;
-        el.firstElementChild.innerHTML = msg;
-        el.classList.add('show');
-        clearTimeout(toast._t);
-        toast._t = setTimeout(function () { el.classList.remove('show'); }, 2400);
-    }
-
-    // ---------- persistensi ----------
+    /* ---- Persistence ---- */
     function load() {
         try {
-            var raw = localStorage.getItem(SHARED);
-            if (raw) {
-                var s = JSON.parse(raw);
-                if (typeof s.tmax === 'number') state.tmax = s.tmax;
-                if (typeof s.hmax === 'number') state.hmax = s.hmax;
-                if (typeof s.auto === 'boolean') state.auto = s.auto;
-                if (typeof s.lamp === 'boolean') state.lamp = s.lamp;
-                if (typeof s.fan === 'boolean') state.fan = s.fan;
-            }
-            var raw2 = localStorage.getItem(LOCAL);
-            if (raw2) {
-                var l = JSON.parse(raw2);
-                if (typeof l.bright === 'number') local.bright = l.bright;
-                if (typeof l.speed === 'number') local.speed = l.speed;
-                if (typeof l.scene === 'string') local.scene = l.scene;
-            }
-        } catch (e) { /* private mode: jalan tanpa persist */ }
+            const s = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
+            const r = JSON.parse(localStorage.getItem(RUANG_KEY) || '{}');
+            state = { ...state, ...s };
+            ruang = { ...ruang, ...r };
+        } catch (e) {}
+        // Sync ruang to state
+        state.lamp = ruang.bright > 0 ? 1 : 0;
+        state.bright = ruang.bright;
+        state.fanSpeed = ruang.speed;
+        state.fan = ruang.speed > 0 ? 1 : 0;
+        state.scene = ruang.scene;
     }
 
     function save() {
-        try {
-            localStorage.setItem(SHARED, JSON.stringify({
-                tmax: state.tmax, hmax: state.hmax,
-                auto: state.auto, lamp: state.lamp, fan: state.fan
-            }));
-            localStorage.setItem(LOCAL, JSON.stringify(local));
-        } catch (e) {}
+        localStorage.setItem(STATE_KEY, JSON.stringify(state));
+        localStorage.setItem(RUANG_KEY, JSON.stringify(ruang));
     }
 
-    // ---------- daya ----------
-    function lampWatts() {
-        if (!state.lamp) return 0;
-        // pijar yang di-dimmer nggak linier; 35% dasar + sisanya ikut intensitas
-        return 60 * (0.35 + 0.65 * (local.bright / 100));
+    /* ---- Gauge rendering ---- */
+    const GAUGE_R = 80;
+    const GAUGE_CX = 100, GAUGE_CY = 100;
+    const GAUGE_START = -Math.PI/2; // -90°
+    const GAUGE_SWEEP = Math.PI; // 180°
+    const TOTAL_LEN = Math.PI * GAUGE_R; // half circumference
+
+    function buildTicks(el, min, max, step, majorStep, labelFn) {
+        if (!el) return;
+        el.innerHTML = '';
+        for (let v = min; v <= max + 1e-9; v += step) {
+            const pct = (v - min) / (max - min);
+            const ang = GAUGE_START + GAUGE_SWEEP * pct;
+            const isMajor = Math.abs((v - min) % majorStep) < 1e-9;
+            const r1 = isMajor ? 66 : 70;
+            const r2 = 80;
+            const x1 = GAUGE_CX + r1 * Math.cos(ang);
+            const y1 = GAUGE_CY + r1 * Math.sin(ang);
+            const x2 = GAUGE_CX + r2 * Math.cos(ang);
+            const y2 = GAUGE_CY + r2 * Math.sin(ang);
+            const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            line.setAttribute('x1', x1.toFixed(2));
+            line.setAttribute('y1', y1.toFixed(2));
+            line.setAttribute('x2', x2.toFixed(2));
+            line.setAttribute('y2', y2.toFixed(2));
+            line.setAttribute('class', isMajor ? 'major' : '');
+            el.appendChild(line);
+            if (isMajor && labelFn) {
+                const lx = GAUGE_CX + 54 * Math.cos(ang);
+                const ly = GAUGE_CY + 54 * Math.sin(ang) + 4;
+                const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+                txt.setAttribute('x', lx.toFixed(2));
+                txt.setAttribute('y', ly.toFixed(2));
+                txt.setAttribute('text-anchor', 'middle');
+                txt.setAttribute('dominant-baseline', 'middle');
+                txt.setAttribute('font-size', '9');
+                txt.setAttribute('fill', '#8a8f9b');
+                txt.setAttribute('font-family', 'JetBrains Mono, monospace');
+                txt.textContent = labelFn(v);
+                el.appendChild(txt);
+            }
+        }
     }
 
-    function fanWatts() {
-        if (!state.fan) return 0;
-        return [6, 12, 18][local.speed - 1] || 12;
+    function setArc(arcEl, pct) {
+        if (!arcEl) return;
+        pct = Math.max(0, Math.min(1, pct));
+        const len = TOTAL_LEN * pct;
+        arcEl.setAttribute('stroke-dasharray', len.toFixed(2) + ', ' + TOTAL_LEN.toFixed(2));
     }
 
-    function totalWatts() { return lampWatts() + fanWatts(); }
+    function setNeedle(needleEl, pct) {
+        if (!needleEl) return;
+        const ang = GAUGE_START + GAUGE_SWEEP * pct;
+        const deg = (ang * 180 / Math.PI).toFixed(2);
+        needleEl.setAttribute('transform', `translate(${GAUGE_CX},${GAUGE_CY}) rotate(${deg})`);
+    }
 
-    // ---------- simulator ----------
+    function initGauges() {
+        buildTicks(els.gaugeTempTicks, MIN_TEMP, MAX_TEMP, 1, 5, v => v % 5 === 0 ? v : '');
+        buildTicks(els.gaugeHumTicks, MIN_HUM, MAX_HUM, 5, 10, v => v % 10 === 0 ? v : '');
+        buildTicks(els.gaugeThrTicks, MIN_TEMP, MAX_TEMP, 1, 5, v => v % 5 === 0 ? v : '');
+    }
+
+    /* ---- Simulator ---- */
     function step() {
         tick++;
-        var tTarget = 29.4 + 2.8 * Math.sin(tick * 0.11);
-        state.tDht += (tTarget - state.tDht) * 0.08 + (Math.random() - 0.5) * 0.18;
-        state.tLm += (state.tDht - state.tLm) * 0.3 + (Math.random() - 0.5) * 0.08;
+        const phase = tick * 0.11;
+        const noiseT = (Math.random() - 0.5) * 2 * NOISE_T;
+        const noiseH = (Math.random() - 0.5) * 2 * NOISE_H;
 
-        var hTarget = 70 - (state.tDht - 29.4) * 4 + 3.5 * Math.sin(tick * 0.045);
-        state.hum += (hTarget - state.hum) * 0.08 + (Math.random() - 0.5) * 0.7;
+        state.tLm = BASE_TEMP + TEMP_AMPL * Math.sin(phase) + noiseT;
+        state.tDht = BASE_TEMP + TEMP_AMPL * Math.sin(phase + 0.15) + noiseT;
+        state.hum = Math.max(MIN_HUM, Math.min(MAX_HUM, BASE_HUM + HUM_AMPL * Math.sin(phase * 0.7) + noiseH));
 
-        state.tDht = Math.min(38, Math.max(22, state.tDht));
-        state.tLm = Math.min(38, Math.max(22, state.tLm));
-        state.hum = Math.min(95, Math.max(35, state.hum));
-
+        // Auto logic
+        const avgTemp = (state.tLm + state.tDht) / 2;
         if (state.auto) {
-            if (state.tDht > state.tmax && !state.fan) {
-                state.fan = true;
-                pushLog('Kipas nyala — suhu ' + nf(state.tDht, 1) + ' °C lewat ambang');
-            } else if (state.tDht < state.tmax - 0.3 && state.fan) {
-                state.fan = false;
-                pushLog('Kipas mati — suhu turun ke ' + nf(state.tDht, 1) + ' °C');
-            }
-
-            if (state.hum > state.hmax && !state.lamp) {
-                state.lamp = true;
-                pushLog('Lampu nyala — RH ' + Math.round(state.hum) + '% lewat ambang');
-            } else if (state.hum < state.hmax - 2 && state.lamp) {
-                state.lamp = false;
-                pushLog('Lampu mati — RH turun ke ' + Math.round(state.hum) + '%');
-            }
+            if (!state.fan && avgTemp >= state.tmax) { state.fan = 1; ruang.speed = 2; logAuto('fan', `Kipas nyala otomatis (${avgTemp.toFixed(1)}°C ≥ ${state.tmax}°C)`); }
+            else if (state.fan && avgTemp <= state.tmax - 0.3) { state.fan = 0; ruang.speed = 0; logAuto('fan', `Kipas mati otomatis (${avgTemp.toFixed(1)}°C ≤ ${state.tmax - 0.3}°C)`); }
+            if (!state.lamp && state.hum >= state.hmax) { state.lamp = 1; ruang.bright = 60; ruang.scene = 'santai'; logAuto('lamp', `Lampu nyala otomatis (RH ${state.hum.toFixed(0)}% ≥ ${state.hmax}%)`); }
+            else if (state.lamp && state.hum <= state.hmax - 2) { state.lamp = 0; ruang.bright = 0; logAuto('lamp', `Lampu mati otomatis (RH ${state.hum.toFixed(0)}% ≤ ${state.hmax - 2}%)`); }
         }
 
-        hist.t.push(state.tDht);
-        hist.h.push(state.hum);
-        hist.lm.push(state.tLm);
-        energy.wh += totalWatts() * (TICK_MS / 3600000);
-        hist.p.push(energy.wh);
-        if (hist.t.length > MAX_POINTS) { hist.t.shift(); hist.h.shift(); hist.lm.shift(); hist.p.shift(); }
+        // Energy accumulation (Wh per tick)
+        const pLamp = state.lamp ? (P_LAMP_MAX * ruang.bright / 100) : 0;
+        const pFan = state.fan ? P_FAN[ruang.speed] : 0;
+        state.energyWh += (pLamp + pFan) * (TICK_MS / 3600000);
 
-        lastUpdate = new Date();
-    }
+        // History
+        history.temp.push(avgTemp);
+        history.hum.push(state.hum);
+        history.time.push(Date.now());
+        if (history.temp.length > MAX_POINTS) { history.temp.shift(); history.hum.shift(); history.time.shift(); }
 
-    function pushLog(text) {
-        if (booting) return;
-        log.unshift({ t: new Date(), text: text });
-        if (log.length > 6) log.pop();
-        renderLog();
-    }
-
-    var emptyLogHTML = null;
-
-    function renderLog() {
-        var box = $('log-rows');
-        if (!box) return;
-        if (emptyLogHTML === null) emptyLogHTML = box.innerHTML;
-
-        if (!log.length) {
-            box.className = 'log-rows is-empty';
-            box.innerHTML = emptyLogHTML;
-            return;
-        }
-        box.className = 'log-rows';
-        box.innerHTML = log.slice(0, 6).map(function (e) {
-            var hh = String(e.t.getHours()).padStart(2, '0') + ':' + String(e.t.getMinutes()).padStart(2, '0');
-            return '<div class="log-row"><i></i><span>' + e.text + '</span><time>' + hh + '</time></div>';
-        }).join('');
-    }
-
-    // ---------- indeks panas (Rothfusz, versi ringkas) ----------
-    function feelsLike(c, rh) {
-        var f = c * 9 / 5 + 32;
-        if (f < 80) return c;
-        var hi = -42.379 + 2.04901523 * f + 10.14333127 * rh
-            - 0.22475541 * f * rh - 6.83783e-3 * f * f
-            - 5.481717e-2 * rh * rh + 1.22874e-3 * f * f * rh
-            + 8.5282e-4 * f * rh * rh - 1.99e-6 * f * f * rh * rh;
-        return (hi - 32) * 5 / 9;
-    }
-
-    // ---------- render teks ----------
-    function renderText() {
-        var t = state.tDht, h = state.hum;
-
-        $('env-temp').textContent = nf(t, 1);
-        $('env-hum').textContent = Math.round(h) + '%';
-        $('env-feel').textContent = Math.round(feelsLike(t, h)) + '°';
-
-        var desc;
-        if (t >= 31.5) desc = 'Panas. Buka ventilasi, udara nggak mengalir.';
-        else if (t >= 29.5) desc = 'Gerah. Kipas sebaiknya nyala.';
-        else if (h >= 78) desc = 'Lembap, udara terasa lebih berat.';
-        else if (h <= 45) desc = 'Kering, ruangan butuh kelembapan.';
-        else desc = 'Nyaman buat belajar lama.';
-        $('env-desc').textContent = desc;
-
-        // mini cards
-        $('lm-val').textContent = nf(state.tLm, 1);
-        $('dht-val').textContent = nf(t, 1);
-        $('dht-hum').textContent = Math.round(h) + '%';
-        var diff = state.tLm - t;
-        $('lm-diff').textContent = (diff < 0 ? '−' : '+') + nf(Math.abs(diff), 1) + '°';
-
-        function chipLevel(v, warn, danger) {
-            return v >= danger ? ['lewat batas', 'over'] : v >= warn ? ['mendekati', 'warn'] : ['normal', 'normal'];
-        }
-        var lmChip = $('lm-state');
-        var s1 = chipLevel(state.tLm, state.tmax - 2, state.tmax);
-        lmChip.textContent = s1[0];
-        lmChip.className = 'state-chip ' + s1[1];
-        lmChip.title = 'Ambang atas ' + nf(state.tmax, 1) + ' °C';
-
-        var dhtChip = $('dht-state');
-        var s2 = chipLevel(t, state.tmax - 2, state.tmax);
-        dhtChip.textContent = s2[0];
-        dhtChip.className = 'state-chip ' + s2[1];
-        dhtChip.title = 'Ambang atas ' + nf(state.tmax, 1) + ' °C';
-
-        // sistem
-        $('mode-txt').textContent = state.auto ? 'AUTO' : 'MANUAL';
-        $('thr-txt').textContent = nf(state.tmax, 1).replace('.0', '') + ' °C · ' + Math.round(state.hmax) + ' %';
-        $('last-update').textContent = lastUpdate.toLocaleTimeString('en-GB', { hour12: false });
-
-        // lampu
-        $('bright-val').textContent = state.lamp ? Math.round(local.bright) : 0;
-        $('lamp-state').textContent = state.lamp ? 'Nyala' : 'Mati';
-        $('lamp-state').className = 'state ' + (state.lamp ? 'on' : 'off');
-        $('lamp-power').textContent = Math.round(lampWatts()) + ' W';
-        $('lamp-toggle').textContent = state.lamp ? 'Matikan' : 'Nyalakan';
-        $('light-card').classList.toggle('is-on', state.lamp);
-        $('lamp-dot').classList.toggle('off', !state.lamp);
-        $('bright').value = state.lamp ? local.bright : 0;
-        $('bright').style.setProperty('--fill', (state.lamp ? local.bright : 0) + '%');
-
-        var ring = $('bright-arc');
-        var C = 2 * Math.PI * 43;
-        var pct = state.lamp ? local.bright / 100 : 0;
-        ring.style.strokeDashoffset = nf(C * (1 - pct), 2);
-        ring.style.opacity = state.lamp ? 1 : .28;
-
-        // kipas
-        var fanCard = $('fan-card');
-        fanCard.classList.toggle('is-spinning', state.fan);
-        for (var s = 1; s <= 3; s++) {
-            fanCard.classList.toggle('fan-speed-' + s, s === local.speed);
-        }
-        $('fan-pct').textContent = Math.round(local.speed / 3 * 100);
-        $('fan-sub').innerHTML = state.fan
-            ? '<b style="color:var(--amber-2)">' + Math.round(fanWatts()) + ' W</b> sekarang'
-            : '<b style="color:var(--ink-2)">0 W</b> · mati';
-        $('fan-power').textContent = state.fan ? 'ON' : 'OFF';
-        $('fan-power').setAttribute('aria-pressed', String(state.fan));
-        $('fan-power').style.color = state.fan ? 'var(--amber-2)' : '';
-        $('fan-power').style.borderColor = state.fan ? 'rgba(245,166,35,.38)' : '';
-
-        // energi
-        $('energy-wh').textContent = energy.wh < 1 ? nf(energy.wh, 2) : energy.wh < 10 ? nf(energy.wh, 1) : Math.round(energy.wh);
-        $('energy-lamp').textContent = Math.round(lampWatts()) + ' W';
-        $('energy-fan').textContent = Math.round(fanWatts()) + ' W';
-
-        // mode & ambang
-        $('dial-val').textContent = nf(state.tmax, 1).replace('.0', '');
-        $('dial-mode').textContent = state.auto ? 'otomatis' : ((state.lamp || state.fan) ? 'manual' : 'mati');
-        $('auto-dot').classList.toggle('off', !state.auto);
-        $('st-rh').textContent = Math.round(state.hmax) + ' %';
-        $('st-power').textContent = Math.round(totalWatts()) + ' W';
-
-        // progres menuju ambang kipas
-        var span = DIAL.max - DIAL.min;
-        var pos = Math.max(0, Math.min(100, (state.tDht - DIAL.min) / span * 100));
-        $('wait-fill').style.width = pos.toFixed(1) + '%';
-        $('wait-mark').style.left = ((state.tmax - DIAL.min) / span * 100).toFixed(1) + '%';
-        $('wait-txt').textContent = nf(state.tDht, 1) + ' °C';
-        $('wait-amb').textContent = nf(state.tmax, 1) + ' °C';
-        var gap = state.tmax - state.tDht;
-        var gapEl = $('wait-gap');
-        gapEl.textContent = gap > 0 ? 'kurang ' + nf(gap, 1) + ' °C' : 'lewat ' + nf(-gap, 1) + ' °C';
-        gapEl.style.color = gap > 0 ? '' : 'var(--amber-2)';
-        $('ch-thr').textContent = nf(state.tmax, 1).replace('.0', '') + ' °C';
-
-        var svg = $('dial-svg');
-        svg.setAttribute('aria-valuenow', nf(state.tmax, 1));
-        svg.setAttribute('aria-valuetext', nf(state.tmax, 1) + ' derajat');
-
-        // grafik: ringkasan
-        if (hist.t.length) {
-            $('ch-min').textContent = nf(Math.min.apply(null, hist.t), 1) + ' °C';
-            $('ch-max').textContent = nf(Math.max.apply(null, hist.t), 1) + ' °C';
-            var sum = hist.t.reduce(function (a, b) { return a + b; }, 0);
-            $('ch-avg').textContent = nf(sum / hist.t.length, 1) + ' °C';
-        }
-    }
-
-    // ---------- dial ----------
-    var DIAL = { min: 20, max: 35, start: 180, sweep: 180, r: 100, px: 120, py: 140 };
-    var DIAL_C = Math.PI * DIAL.r;
-
-    function dialPct() {
-        return (state.tmax - DIAL.min) / (DIAL.max - DIAL.min);
-    }
-
-    function paintDial() {
-        var pct = dialPct();
-        $('dial-arc').setAttribute('stroke-dasharray', nf(DIAL_C * pct, 2) + ' ' + nf(DIAL_C, 2));
-        $('dial-needle').style.transform = 'translate(' + DIAL.px + 'px,' + DIAL.py + 'px) rotate(' +
-            nf(DIAL.start + DIAL.sweep * pct - 270, 1) + 'deg)';
-    }
-
-    function buildTicks() {
-        var g = $('dial-ticks');
-        var NS = 'http://www.w3.org/2000/svg';
-        for (var i = 0; i <= 15; i++) {
-            var deg = DIAL.start + (DIAL.sweep * i) / 15;
-            var a = deg * Math.PI / 180;
-            var major = i % 5 === 0;
-            var r1 = major ? 106 : 108;
-            var r2 = 115;
-            var ln = document.createElementNS(NS, 'line');
-            ln.setAttribute('x1', nf(DIAL.px + Math.cos(a) * r1, 1));
-            ln.setAttribute('y1', nf(DIAL.py + Math.sin(a) * r1, 1));
-            ln.setAttribute('x2', nf(DIAL.px + Math.cos(a) * r2, 1));
-            ln.setAttribute('y2', nf(DIAL.py + Math.sin(a) * r2, 1));
-            ln.setAttribute('stroke-width', major ? 1.7 : 1);
-            if (major) ln.setAttribute('class', 'major');
-            g.appendChild(ln);
-
-            if (major) {
-                var tx = document.createElementNS(NS, 'text');
-                tx.setAttribute('x', nf(DIAL.px + Math.cos(a) * 86, 1));
-                tx.setAttribute('y', nf(DIAL.py + Math.sin(a) * 86 + 3, 1));
-                tx.textContent = DIAL.min + i;
-                g.appendChild(tx);
-            }
-        }
-    }
-
-    function setTmax(v) {
-        v = Math.max(DIAL.min, Math.min(DIAL.max, Math.round(v * 2) / 2));
-        if (v === state.tmax) return;
-        state.tmax = v;
-        paintDial();
-        renderText();
         save();
     }
 
-    function dialFromEvent(e) {
-        var svg = $('dial-svg');
-        var b = svg.getBoundingClientRect();
-        var x = (e.clientX - b.left) / (b.width / 240) - DIAL.px;
-        var y = (e.clientY - b.top) / (b.height / 240) - DIAL.py;
-        var deg = Math.atan2(y, x) * 180 / Math.PI;
-        var rel = deg - DIAL.start;
-        if (rel < 0) rel += 360;
-        if (rel > DIAL.sweep) rel = rel > DIAL.sweep + (360 - DIAL.sweep) / 2 ? 0 : DIAL.sweep;
-        return DIAL.min + (rel / DIAL.sweep) * (DIAL.max - DIAL.min);
-    }
+    /* ---- Render ---- */
+    function render() {
+        const avgTemp = (state.tLm + state.tDht) / 2;
+        const feel = avgTemp + 0.33 * state.hum - 4; // simplified heat index
 
-    function bindDial() {
-        var svg = $('dial-svg');
-        var dragging = false;
+        // Top bar
+        els.stTemp.textContent = avgTemp.toFixed(1);
+        els.stHum.textContent = Math.round(state.hum);
+        els.stFeel.textContent = Math.round(feel);
+        const pLamp = state.lamp ? (P_LAMP_MAX * ruang.bright / 100) : 0;
+        const pFan = state.fan ? P_FAN[ruang.speed] : 0;
+        els.stPower.textContent = Math.round(pLamp + pFan);
 
-        function down(e) {
-            dragging = true;
-            svg.setPointerCapture && svg.setPointerCapture(e.pointerId);
-            setTmax(dialFromEvent(e));
-            e.preventDefault();
-        }
-        function move(e) {
-            if (!dragging) return;
-            setTmax(dialFromEvent(e));
-        }
-        function up() { dragging = false; }
+        // Gauges
+        const tPct = (avgTemp - MIN_TEMP) / (MAX_TEMP - MIN_TEMP);
+        const hPct = (state.hum - MIN_HUM) / (MAX_HUM - MIN_HUM);
+        const thrPct = (state.tmax - MIN_TEMP) / (MAX_TEMP - MIN_TEMP);
+        setArc(els.gaugeTempArc, tPct); setNeedle(els.gaugeTempNeedle, tPct);
+        setArc(els.gaugeHumArc, hPct); setNeedle(els.gaugeHumNeedle, hPct);
+        setArc(els.gaugeThrArc, thrPct); setNeedle(els.gaugeThrNeedle, thrPct);
 
-        svg.addEventListener('pointerdown', down);
-        svg.addEventListener('pointermove', move);
-        svg.addEventListener('pointerup', up);
-        svg.addEventListener('pointercancel', up);
-        svg.addEventListener('pointerleave', up);
+        els.gtVal.textContent = avgTemp.toFixed(1);
+        els.gtLm.textContent = state.tLm.toFixed(1);
+        els.gtDht.textContent = state.tDht.toFixed(1);
+        els.ghVal.textContent = Math.round(state.hum);
+        els.ghFeel.textContent = Math.round(feel);
+        els.ghThr.textContent = state.hmax;
+        els.gthrVal.textContent = state.tmax;
+        els.gthrMode.textContent = state.auto ? 'AUTO' : (state.fan || state.lamp ? 'MANUAL' : 'OFF');
 
-        svg.addEventListener('keydown', function (e) {
-            var k = e.key;
-            if (k === 'ArrowRight' || k === 'ArrowUp') { setTmax(state.tmax + (k === 'ArrowUp' ? 1 : 0.5)); e.preventDefault(); }
-            else if (k === 'ArrowLeft' || k === 'ArrowDown') { setTmax(state.tmax - (k === 'ArrowDown' ? 1 : 0.5)); e.preventDefault(); }
-            else if (k === 'Home') { setTmax(DIAL.min); e.preventDefault(); }
-            else if (k === 'End') { setTmax(DIAL.max); e.preventDefault(); }
+        // Lamp
+        const lampOn = state.lamp && ruang.bright > 0;
+        els.lampInd.classList.toggle('on', lampOn);
+        els.lampStateTxt.textContent = lampOn ? 'Menyala' : 'Mati';
+        els.lampStateTxt.style.color = lampOn ? 'var(--on)' : 'var(--fg-1)';
+        const knobPct = ruang.bright / 100;
+        const knobOffset = 276 * (1 - knobPct) - 70; // 276 = 2π*44
+        els.knobArc.style.strokeDashoffset = knobOffset.toFixed(1);
+        els.knobVal.textContent = ruang.bright + '%';
+        els.lampPct.textContent = ruang.bright + '%';
+        els.lampWatt.textContent = Math.round(pLamp) + ' W';
+        els.lampScene.textContent = ruang.scene.charAt(0).toUpperCase() + ruang.scene.slice(1);
+        els.lampSlider.value = ruang.bright;
+        // preset buttons
+        els.lampPresets.forEach(b => {
+            const active = b.dataset.scene === ruang.scene;
+            b.setAttribute('aria-pressed', active);
+            if (active) { b.style.background = 'linear-gradient(135deg, rgba(245,166,35,.2), rgba(255,90,43,.15))'; b.style.borderColor = 'var(--amber)'; b.style.color = 'var(--amber)'; }
+            else { b.style.background = ''; b.style.borderColor = ''; b.style.color = ''; }
         });
+        els.lampToggle.setAttribute('aria-pressed', state.lamp ? 'true' : 'false');
+        els.lampToggle.textContent = state.lamp ? 'Matikan' : 'Hidupkan';
+
+        // Fan
+        const fanOn = state.fan;
+        els.fanInd.classList.toggle('on', fanOn);
+        els.fanStateTxt.textContent = fanOn ? 'Menyala' : 'Mati';
+        els.fanStateTxt.style.color = fanOn ? 'var(--on)' : 'var(--fg-1)';
+        if (els.fanBlades) els.fanBlades.classList.toggle('spinning', fanOn);
+        els.fanPct.textContent = ruang.speed > 0 ? [0, 33, 66, 100][ruang.speed] + '%' : '0%';
+        els.fanWatt.textContent = pFan + ' W';
+        els.fanStatus.textContent = fanOn ? ['—', 'Lambat', 'Sedang', 'Cepat'][ruang.speed] : 'Mati';
+        els.fanSpeeds.forEach(b => {
+            const active = parseInt(b.dataset.speed) === ruang.speed;
+            b.setAttribute('aria-pressed', active);
+            if (active) { b.style.background = 'linear-gradient(135deg, rgba(245,166,35,.2), rgba(255,90,43,.15))'; b.style.borderColor = 'var(--amber)'; b.style.color = 'var(--amber)'; }
+            else { b.style.background = ''; b.style.borderColor = ''; b.style.color = ''; }
+        });
+        els.fanToggle.setAttribute('aria-pressed', fanOn ? 'true' : 'false');
+        els.fanToggle.textContent = fanOn ? 'OFF' : 'ON';
+
+        // Auto
+        els.autoInd.classList.toggle('on', state.auto);
+        els.autoStateTxt.textContent = state.auto ? 'Aktif' : (state.fan || state.lamp ? 'Manual' : 'Mati');
+        els.autoSegs.forEach(b => {
+            const active = b.dataset.mode === (state.auto ? 'auto' : (state.fan || state.lamp ? 'manual' : 'off'));
+            b.setAttribute('aria-pressed', active);
+            if (active) { b.style.background = 'linear-gradient(135deg, var(--amber), var(--coral))'; b.style.borderColor = 'transparent'; b.style.color = '#141418'; b.style.boxShadow = '0 2px 8px rgba(245,166,35,.35)'; }
+            else { b.style.background = ''; b.style.borderColor = ''; b.style.color = ''; b.style.boxShadow = ''; }
+        });
+        els.autoTmax.textContent = state.tmax;
+        els.autoHmax.textContent = state.hmax;
+        els.autoTmaxIn.value = state.tmax;
+        els.autoHmaxIn.value = state.hmax;
+
+        // Chart
+        drawChart();
+        if (history.temp.length) {
+            els.chMin.textContent = Math.min(...history.temp).toFixed(1);
+            els.chMax.textContent = Math.max(...history.temp).toFixed(1);
+            els.chAvg.textContent = (history.temp.reduce((a,b)=>a+b,0)/history.temp.length).toFixed(1);
+        } else { els.chMin.textContent = els.chMax.textContent = els.chAvg.textContent = '—'; }
+
+        // Log
+        renderLog();
+
+        // Sensor table
+        els.sLm.textContent = state.tLm.toFixed(1);
+        els.sDht.textContent = state.tDht.toFixed(1);
+        els.sDhtHum.textContent = Math.round(state.hum);
+        const diff = state.tLm - state.tDht;
+        els.sLmDiff.textContent = (diff >= 0 ? '+' : '') + diff.toFixed(1) + '°';
+        els.sLmDiff.style.color = diff >= 0 ? 'var(--coral)' : 'var(--mint)';
+        [els.sLmChip, els.sDhtChip].forEach(ch => { ch.textContent = 'normal'; ch.className = 'chip normal'; });
+
+        // Sparks
+        drawSpark(els.sparkLm, history.temp.slice(-60));
+        drawSpark(els.sparkDht, history.temp.slice(-60));
+        drawSpark(els.sparkHum, history.hum.slice(-60));
+
+        // Energy
+        els.eWh.textContent = state.energyWh.toFixed(2);
+        els.eLamp.textContent = Math.round(pLamp) + ' W';
+        els.eFan.textContent = Math.round(pFan) + ' W';
+        drawEnergyChart();
+
+        // Date/uptime
+        els.today.textContent = new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     }
 
-    // ---------- canvas ----------
-    var chart = $('chart');
-    var cctx = chart.getContext('2d');
-    var ecanvas = $('energy-canvas');
-    var ectx = ecanvas.getContext('2d');
-
-    function fitCanvas(c, ctx) {
-        var dpr = window.devicePixelRatio || 1;
-        var w = c.clientWidth || 400;
-        var h = c.clientHeight || 150;
-        if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
-            c.width = Math.round(w * dpr);
-            c.height = Math.round(h * dpr);
-        }
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        return { w: w, h: h };
-    }
-
-    function rgba(c, a) {
-        var m = String(c).trim();
-        if (m.charAt(0) === '#') {
-            if (m.length === 4) m = '#' + m[1] + m[1] + m[2] + m[2] + m[3] + m[3];
-            return 'rgba(' + parseInt(m.substr(1, 2), 16) + ',' + parseInt(m.substr(3, 2), 16) + ',' + parseInt(m.substr(5, 2), 16) + ',' + a + ')';
-        }
-        return m;
-    }
-
-    function drawSpark(cv, arr, color, domain) {
-        if (!cv || !cv.getContext) return;
-        var ctx = cv.getContext('2d');
-        var d = fitCanvas(cv, ctx);
-        var w = d.w, h = d.h;
+    /* ---- Chart drawing ---- */
+    let chartCtx = null;
+    function drawChart() {
+        const cv = els.chartCanvas; if (!cv) return;
+        const dpr = window.devicePixelRatio || 1;
+        const w = cv.clientWidth, h = 160;
+        if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+        const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, w, h);
-        if (!arr || arr.length < 2) return;
 
-        var min, max;
-        if (domain) { min = domain[0]; max = domain[1]; }
-        else {
-            min = Math.min.apply(null, arr); max = Math.max.apply(null, arr);
-            if (max - min < 0.6) { var m = (min + max) / 2; min = m - 0.3; max = m + 0.3; }
+        const n = history.temp.length; if (n < 2) return;
+        const xStep = w / (MAX_POINTS - 1);
+        const tMin = Math.min(...history.temp), tMax = Math.max(...history.temp);
+        const tRange = Math.max(1, tMax - tMin);
+        const hMin = Math.min(...history.hum), hMax = Math.max(...history.hum);
+        const hRange = Math.max(1, hMax - hMin);
+
+        // Grid
+        ctx.strokeStyle = '#2a2f38'; ctx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+            const y = (h * i / 4) + 0.5;
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
         }
-        var padY = 4, x0 = 3, x1 = w - 4;
-        var pts = arr.map(function (v, i) {
-            return [x0 + i / (arr.length - 1) * (x1 - x0),
-                    h - padY - (v - min) / (max - min) * (h - padY * 2)];
+
+        // Threshold line
+        const thrY = h - (state.tmax - tMin) / tRange * h;
+        ctx.strokeStyle = 'rgba(245,166,35,.3)'; ctx.lineWidth = 1; ctx.setLineDash([4,4]);
+        ctx.beginPath(); ctx.moveTo(0, thrY); ctx.lineTo(w, thrY); ctx.stroke(); ctx.setLineDash([]);
+
+        // Humidity (background)
+        ctx.strokeStyle = 'rgba(63,127,196,.5)'; ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        history.hum.forEach((v, i) => {
+            const x = i * xStep;
+            const y = h - (v - hMin) / hRange * h;
+            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
         });
-
-        var g = ctx.createLinearGradient(0, 0, 0, h);
-        g.addColorStop(0, rgba(color, .26));
-        g.addColorStop(1, rgba(color, 0));
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0], h);
-        pts.forEach(function (p) { ctx.lineTo(p[0], p[1]); });
-        ctx.lineTo(pts[pts.length - 1][0], h);
-        ctx.closePath();
-        ctx.fillStyle = g;
-        ctx.fill();
-
-        ctx.beginPath();
-        pts.forEach(function (p, i) { i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); });
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.6;
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
         ctx.stroke();
 
-        var last = pts[pts.length - 1];
+        // Temperature (foreground)
+        ctx.strokeStyle = '#f5a623'; ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(last[0], last[1], 2.4, 0, Math.PI * 2);
-        ctx.fillStyle = color;
-        ctx.fill();
-    }
-
-    function drawChart() {
-        var d = fitCanvas(chart, cctx);
-        var w = d.w, h = d.h;
-        var M = { l: 30, r: 34, t: 8, b: 18 };
-        var pw = Math.max(10, w - M.l - M.r);
-        var ph = Math.max(10, h - M.t - M.b);
-
-        cctx.clearRect(0, 0, w, h);
-        if (hist.t.length < 2) return;
-
-        // skala mengikuti data, bukan 20–40 penuh, biar variasi kelihatan
-        var tMin = Math.floor(Math.min.apply(null, hist.t) - 1);
-        var tMax = Math.ceil(Math.max.apply(null, hist.t) + 1);
-        if (tMax - tMin < 4) { var mid = (tMin + tMax) / 2; tMin = Math.floor(mid - 2); tMax = Math.ceil(mid + 2); }
-
-        var hMin = Math.max(15, Math.floor(Math.min.apply(null, hist.h) - 4));
-        var hMax = Math.min(100, Math.ceil(Math.max.apply(null, hist.h) + 4));
-        if (hMax - hMin < 12) { var hm = (hMin + hMax) / 2; hMin = Math.max(0, Math.floor(hm - 6)); hMax = Math.ceil(hm + 6); }
-
-        var grid = 'rgba(255,255,255,.055)';
-        var ink3 = cssVar('--ink-3');
-        var amber = cssVar('--amber');
-        var cool = cssVar('--cool');
-        if (document.documentElement.getAttribute('data-theme') === 'light') {
-            grid = 'rgba(20,22,28,.07)';
-        }
-
-        cctx.font = '500 9px ui-monospace, Consolas, monospace';
-        cctx.lineWidth = 1;
-
-        for (var i = 0; i <= 3; i++) {
-            var y = M.t + (ph / 3) * i;
-            cctx.strokeStyle = grid;
-            cctx.beginPath();
-            cctx.moveTo(M.l, y + .5);
-            cctx.lineTo(M.l + pw, y + .5);
-            cctx.stroke();
-
-            cctx.fillStyle = amber;
-            cctx.textAlign = 'right';
-            cctx.fillText(Math.round(tMax - (i / 3) * (tMax - tMin)) + '°', M.l - 6, y + 3.5);
-
-            cctx.fillStyle = cool;
-            cctx.textAlign = 'left';
-            cctx.fillText(Math.round(hMax - (i / 3) * (hMax - hMin)) + '%', M.l + pw + 6, y + 3.5);
-        }
-
-        cctx.fillStyle = ink3;
-        cctx.textAlign = 'left';   cctx.fillText('-2 mnt', M.l, h - 4);
-        cctx.textAlign = 'right';  cctx.fillText('sekarang', M.l + pw, h - 4);
-
-        function series(arr, min, max, color, fillTop) {
-            var pts = arr.map(function (v, i) {
-                var x = M.l + (arr.length === 1 ? 1 : i / (MAX_POINTS - 1)) * pw;
-                return [x, M.t + ph - ((v - min) / (max - min)) * ph];
-            });
-
-            var g = cctx.createLinearGradient(0, M.t, 0, M.t + ph);
-            g.addColorStop(0, fillTop);
-            g.addColorStop(1, 'transparent');
-            cctx.beginPath();
-            cctx.moveTo(pts[0][0], M.t + ph);
-            pts.forEach(function (p) { cctx.lineTo(p[0], p[1]); });
-            cctx.lineTo(pts[pts.length - 1][0], M.t + ph);
-            cctx.closePath();
-            cctx.fillStyle = g;
-            cctx.fill();
-
-            cctx.beginPath();
-            pts.forEach(function (p, i2) { i2 ? cctx.lineTo(p[0], p[1]) : cctx.moveTo(p[0], p[1]); });
-            cctx.strokeStyle = color;
-            cctx.lineWidth = 2;
-            cctx.lineJoin = 'round';
-            cctx.lineCap = 'round';
-            cctx.stroke();
-
-            var last = pts[pts.length - 1];
-            cctx.beginPath();
-            cctx.arc(last[0], last[1], 8, 0, Math.PI * 2);
-            cctx.fillStyle = color;
-            cctx.globalAlpha = .16;
-            cctx.fill();
-            cctx.globalAlpha = 1;
-            cctx.beginPath();
-            cctx.arc(last[0], last[1], 3.2, 0, Math.PI * 2);
-            cctx.fillStyle = color;
-            cctx.fill();
-
-            return pts;
-        }
-
-        series(hist.h, hMin, hMax, cool, 'rgba(88,166,255,.16)');
-        series(hist.t, tMin, tMax, amber, 'rgba(245,166,35,.20)');
-
-        // garis ambang suhu
-        var ty = M.t + ph - ((state.tmax - tMin) / (tMax - tMin)) * ph;
-        cctx.beginPath();
-        cctx.setLineDash([4, 4]);
-        cctx.moveTo(M.l, ty);
-        cctx.lineTo(M.l + pw, ty);
-        cctx.strokeStyle = 'rgba(255,90,43,.55)';
-        cctx.lineWidth = 1;
-        cctx.stroke();
-        cctx.setLineDash([]);
-    }
-
-    function drawEnergy() {
-        var d = fitCanvas(ecanvas, ectx);
-        var w = d.w, h = d.h;
-        ectx.clearRect(0, 0, w, h);
-        if (hist.p.length < 2) return;
-
-        var padL = 2, padR = 14, padT = 8, padB = 5;
-        var maxV = Math.max(0.4, Math.max.apply(null, hist.p) * 1.12);
-        var pts = hist.p.map(function (v, i) {
-            var x = padL + (i / (hist.p.length - 1)) * (w - padL - padR);
-            return [x, h - padB - (v / maxV) * (h - padT - padB)];
+        history.temp.forEach((v, i) => {
+            const x = i * xStep;
+            const y = h - (v - tMin) / tRange * h;
+            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
         });
+        ctx.stroke();
 
-        var g = ectx.createLinearGradient(0, 0, 0, h);
-        g.addColorStop(0, 'rgba(255,90,43,.30)');
-        g.addColorStop(1, 'rgba(245,166,35,0)');
-        ectx.beginPath();
-        ectx.moveTo(pts[0][0], h - padB);
-        pts.forEach(function (p) { ectx.lineTo(p[0], p[1]); });
-        ectx.lineTo(pts[pts.length - 1][0], h - padB);
-        ectx.closePath();
-        ectx.fillStyle = g;
-        ectx.fill();
-
-        // garis dasar
-        ectx.beginPath();
-        ectx.moveTo(padL, h - padB + .5);
-        ectx.lineTo(w - padR, h - padB + .5);
-        ectx.strokeStyle = 'rgba(255,255,255,.07)';
-        ectx.lineWidth = 1;
-        ectx.stroke();
-
-        var lg = ectx.createLinearGradient(0, 0, w, 0);
-        lg.addColorStop(0, cssVar('--amber'));
-        lg.addColorStop(1, cssVar('--ember'));
-        ectx.beginPath();
-        pts.forEach(function (p, i) { i ? ectx.lineTo(p[0], p[1]) : ectx.moveTo(p[0], p[1]); });
-        ectx.strokeStyle = lg;
-        ectx.lineWidth = 2;
-        ectx.lineJoin = 'round';
-        ectx.stroke();
-
-        var last = pts[pts.length - 1];
-        ectx.beginPath();
-        ectx.arc(last[0], last[1], 7, 0, Math.PI * 2);
-        ectx.fillStyle = cssVar('--ember');
-        ectx.globalAlpha = .22;
-        ectx.fill();
-        ectx.globalAlpha = 1;
-        ectx.beginPath();
-        ectx.arc(last[0], last[1], 2.6, 0, Math.PI * 2);
-        ectx.fillStyle = cssVar('--amber-2');
-        ectx.fill();
+        // Current point
+        const lastX = (n - 1) * xStep;
+        const lastTY = h - (history.temp[n-1] - tMin) / tRange * h;
+        ctx.fillStyle = '#f5a623'; ctx.beginPath(); ctx.arc(lastX, lastTY, 3.5, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(lastX, lastTY, 1.5, 0, Math.PI*2); ctx.fill();
     }
 
-    function render() {
-        syncMode();
-        renderText();
-        paintDial();
-        drawChart();
-        drawEnergy();
-        var lo = Math.min.apply(null, hist.lm), hi = Math.max.apply(null, hist.lm);
-        var pad = Math.max(0.35, (hi - lo) * 0.2);
-        drawSpark($('spark-lm'), hist.lm, cssVar('--amber'), [lo - pad, hi + pad]);
-        drawSpark($('spark-dht'), hist.h, cssVar('--cool'));
-    }
-
-    // ---------- event ----------
-    function syncMode() {
-        [].forEach.call(document.querySelectorAll('[data-mode]'), function (b) {
-            var m = b.dataset.mode;
-            b.setAttribute('aria-pressed', String(
-                (m === 'auto' && state.auto) ||
-                (m === 'manual' && !state.auto && (state.lamp || state.fan)) ||
-                (m === 'off' && !state.auto && !state.lamp && !state.fan)
-            ));
+    function drawSpark(canvas, data) {
+        if (!canvas || !data.length) return;
+        const dpr = window.devicePixelRatio || 1;
+        const w = canvas.clientWidth || 200, h = 30;
+        if (canvas.width !== w * dpr || canvas.height !== h * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+        const ctx = canvas.getContext('2d'); ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, w, h);
+        const min = Math.min(...data), max = Math.max(...data), range = Math.max(1, max - min);
+        const xStep = w / (data.length - 1 || 1);
+        ctx.strokeStyle = '#f5a623'; ctx.lineWidth = 1.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath();
+        data.forEach((v, i) => {
+            const x = i * xStep;
+            const y = h - (v - min) / range * (h - 4) - 2;
+            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
         });
+        ctx.stroke();
     }
 
-    function setManual() {
-        if (state.auto) {
-            state.auto = false;
-            syncMode();
-            toast('Mode <b>MANUAL</b> — perangkat nggak ikut sensor');
+    function drawEnergyChart() {
+        const cv = els.energyChart; if (!cv) return;
+        const dpr = window.devicePixelRatio || 1;
+        const w = cv.clientWidth || 300, h = 60;
+        if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+        const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, w, h);
+
+        // Simple accumulating bars per minute (simulated)
+        const bars = 30; const barW = w / bars;
+        for (let i = 0; i < bars; i++) {
+            const val = Math.random() * 20;
+            const bh = (val / 20) * (h - 10);
+            const x = i * barW + 1;
+            ctx.fillStyle = i % 2 === 0 ? 'rgba(245,166,35,.6)' : 'rgba(63,127,196,.6)';
+            ctx.fillRect(x, h - bh, barW - 2, bh);
         }
     }
 
+    /* ---- Log ---- */
+    function logAuto(type, msg) {
+        logs.unshift({ time: Date.now(), type, msg });
+        if (logs.length > 100) logs.pop();
+    }
+
+    function renderLog() {
+        if (!els.logList) return;
+        if (!logs.length) {
+            els.logList.innerHTML = `
+                <div class="log-empty">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></svg>
+                    <span>Belum ada aksi otomatis</span>
+                </div>`;
+            return;
+        }
+        els.logList.innerHTML = logs.map(l => {
+            const tm = new Date(l.time);
+            const hh = String(tm.getHours()).padStart(2, '0');
+            const mm = String(tm.getMinutes()).padStart(2, '0');
+            const ss = String(tm.getSeconds()).padStart(2, '0');
+            return `<div class="log-item">
+                <span class="log-time">${hh}:${mm}:${ss}</span>
+                <span class="log-msg">${l.msg}</span>
+                <span class="log-type ${l.type}">${l.type.toUpperCase()}</span>
+            </div>`;
+        }).join('');
+    }
+
+    /* ---- Event bindings ---- */
     function bind() {
-        $('bright').addEventListener('input', function (e) {
-            var v = parseInt(e.target.value, 10);
-            local.scene = '';
-            [].forEach.call(document.querySelectorAll('[data-scene]'), function (b) {
-                b.setAttribute('aria-pressed', 'false');
-            });
-            if (v <= 0) {
-                state.lamp = false;
-                setManual();
-            } else {
-                local.bright = v;
-                state.lamp = true;
-                setManual();
-            }
-            renderText();
-            save();
+        // Lamp slider
+        els.lampSlider?.addEventListener('input', e => {
+            ruang.bright = parseInt(e.target.value);
+            if (ruang.bright > 0 && !state.lamp) { state.lamp = 1; }
+            else if (ruang.bright === 0 && state.lamp) { state.lamp = 0; }
+            save(); render();
+        });
+        // Lamp presets
+        els.lampPresets?.forEach(b => b.addEventListener('click', () => {
+            ruang.scene = b.dataset.scene;
+            const presets = { santai: 40, fokus: 80, terang: 100 };
+            ruang.bright = presets[ruang.scene] || 80;
+            if (ruang.bright > 0) state.lamp = 1;
+            els.lampSlider.value = ruang.bright;
+            save(); render();
+        }));
+        // Lamp toggle
+        els.lampToggle?.addEventListener('click', () => {
+            state.lamp = state.lamp ? 0 : 1;
+            if (!state.lamp) ruang.bright = 0;
+            else if (ruang.bright === 0) ruang.bright = 80;
+            els.lampSlider.value = ruang.bright;
+            save(); render();
         });
 
-        [].forEach.call(document.querySelectorAll('[data-scene]'), function (btn) {
-            btn.addEventListener('click', function () {
-                var map = { santai: 35, fokus: 75, terang: 100 };
-                local.scene = btn.dataset.scene;
-                local.bright = map[local.scene];
-                state.lamp = true;
-                [].forEach.call(document.querySelectorAll('[data-scene]'), function (b) {
-                    b.setAttribute('aria-pressed', String(b === btn));
-                });
-                render();
-                save();
-                toast('Scene <b>' + btn.textContent + '</b> · ' + local.bright + '%');
-            });
+        // Fan speeds
+        els.fanSpeeds?.forEach(b => b.addEventListener('click', () => {
+            ruang.speed = parseInt(b.dataset.speed);
+            state.fan = ruang.speed > 0 ? 1 : 0;
+            save(); render();
+        }));
+        // Fan toggle
+        els.fanToggle?.addEventListener('click', () => {
+            state.fan = state.fan ? 0 : 1;
+            if (!state.fan) ruang.speed = 0;
+            else if (ruang.speed === 0) ruang.speed = 2;
+            save(); render();
         });
 
-        $('lamp-toggle').addEventListener('click', function () {
-            state.lamp = !state.lamp;
-            setManual();
-            render();
-            save();
-        });
+        // Auto mode segs
+        els.autoSegs?.forEach(b => b.addEventListener('click', () => {
+            const mode = b.dataset.mode;
+            if (mode === 'auto') { state.auto = 1; }
+            else if (mode === 'manual') { state.auto = 0; }
+            else { state.auto = 0; state.lamp = 0; state.fan = 0; ruang.bright = 0; ruang.speed = 0; }
+            save(); render();
+        }));
 
-        $('fan-power').addEventListener('click', function () {
-            state.fan = !state.fan;
-            setManual();
-            render();
-            save();
-        });
+        // Threshold inputs
+        els.autoTmaxIn?.addEventListener('change', e => { state.tmax = parseFloat(e.target.value); save(); render(); });
+        els.autoHmaxIn?.addEventListener('change', e => { state.hmax = parseInt(e.target.value); save(); render(); });
 
-        [].forEach.call(document.querySelectorAll('[data-speed]'), function (btn) {
-            btn.addEventListener('click', function () {
-                local.speed = parseInt(btn.dataset.speed, 10);
-                state.fan = true;
-                setManual();
-                [].forEach.call(document.querySelectorAll('[data-speed]'), function (b) {
-                    b.setAttribute('aria-pressed', String(b === btn));
-                });
-                render();
-                save();
-            });
-        });
-
-        [].forEach.call(document.querySelectorAll('[data-mode]'), function (btn) {
-            btn.addEventListener('click', function () {
-                var m = btn.dataset.mode;
-                if (m === 'auto') {
-                    state.auto = true;
-                    toast('Mode <b>AUTO</b> — kipas & lampu ikut ambang');
-                } else if (m === 'manual') {
-                    state.auto = false;
-                    toast('Mode <b>MANUAL</b>');
-                } else {
-                    state.auto = false;
-                    state.lamp = false;
-                    state.fan = false;
-                    toast('Semua perangkat <b>dimatikan</b>');
-                }
-                [].forEach.call(document.querySelectorAll('[data-mode]'), function (b) {
-                    b.setAttribute('aria-pressed', String(b === btn));
-                });
-                syncMode();
-                render();
-                save();
-            });
-        });
-
-        window.addEventListener('resize', function () { render(); });
-
-        window.__onThemeChange = function () {
-            syncMode();
-            render();
-        };
-    }
-
-    // ---------- jam ----------
-    function clock() {
-        var s = Math.floor((Date.now() - startTs) / 1000);
-        var p = function (n) { return String(n).padStart(2, '0'); };
-        $('uptime').textContent = p(Math.floor(s / 3600)) + ':' + p(Math.floor((s % 3600) / 60)) + ':' + p(s % 60);
-        $('st-uptime').textContent = p(Math.floor(s / 60)) + ':' + p(s % 60);
-    }
-
-    function dateLine() {
-        var d = new Date();
-        var days = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-        var months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-        $('today').textContent = days[d.getDay()] + ', ' + d.getDate() + ' ' + months[d.getMonth()] + ' ' + d.getFullYear();
-    }
-
-    function syncModeButtons() {
-        [].forEach.call(document.querySelectorAll('[data-mode]'), function (b) {
-            var m = b.dataset.mode;
-            b.setAttribute('aria-pressed', String(
-                (m === 'auto' && state.auto) ||
-                (m === 'manual' && !state.auto && (state.lamp || state.fan)) ||
-                (m === 'off' && !state.auto && !state.lamp && !state.fan)
-            ));
-        });
-        [].forEach.call(document.querySelectorAll('[data-speed]'), function (b) {
-            b.setAttribute('aria-pressed', String(parseInt(b.dataset.speed, 10) === local.speed));
-        });
-        [].forEach.call(document.querySelectorAll('[data-scene]'), function (b) {
-            b.setAttribute('aria-pressed', String(b.dataset.scene === local.scene));
+        // Threshold gauge keyboard
+        const thrGauge = $('gauge-threshold');
+        thrGauge?.addEventListener('keydown', e => {
+            if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); state.tmax = Math.min(35, state.tmax + 0.5); save(); render(); }
+            else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); state.tmax = Math.max(20, state.tmax - 0.5); save(); render(); }
         });
     }
 
-    // ---------- boot ----------
+    /* ---- Boot ---- */
     function boot() {
         load();
-        buildTicks();
-        bindDial();
-        dateLine();
-
-        $('bright').value = local.bright;
-        syncModeButtons();
-
-        for (var i = 0; i < MAX_POINTS; i++) step();
-        booting = false;
-        renderLog();
+        cacheElements();
+        initGauges();
         bind();
-        clock();
         render();
 
-        setInterval(function () { step(); render(); }, TICK_MS);
-        setInterval(clock, 1000);
+        setInterval(() => { step(); render(); }, TICK_MS);
+        setInterval(() => {
+            const s = Math.floor((Date.now() - startTs) / 1000);
+            const p = n => String(n).padStart(2, '0');
+            const uptime = p(Math.floor(s / 3600)) + ':' + p(Math.floor((s % 3600) / 60)) + ':' + p(s % 60);
+            // update uptime in top bar if needed
+        }, 1000);
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', boot);
-    } else {
-        boot();
-    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
 })();
