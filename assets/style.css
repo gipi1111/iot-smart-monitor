@@ -83,11 +83,12 @@ body {
 .topbar-inner {
     max-width: 1140px;
     margin: 0 auto;
-    padding: 18px 20px 14px;
+    padding: 14px 20px 10px;
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
 }
 
 .brand { text-decoration: none; color: var(--ink); }
@@ -108,6 +109,37 @@ body {
     letter-spacing: 0.08em;
     text-transform: uppercase;
     margin-top: 2px;
+}
+
+.topbar-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.conn-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    white-space: nowrap;
+}
+
+.conn-badge.badge-ok {
+    border-color: var(--ok);
+    background: var(--ok-soft);
+    color: var(--ok);
+}
+
+.conn-badge.badge-hot {
+    border-color: var(--hot);
+    background: var(--hot-soft);
+    color: var(--hot);
 }
 
 /* ---------- Shell ---------- */
@@ -597,7 +629,13 @@ body {
 @media (max-width: 640px) {
     body { font-size: 14px; background-size: 32px 32px; }
 
-    .topbar-inner { padding: 14px 14px 10px; }
+    .topbar-inner {
+        padding: 12px 14px 8px;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+    }
+    .topbar-right { margin-left: 0; width: 100%; justify-content: flex-start; }
     .brand-title { font-size: 19px; }
     .brand-sub { font-size: 10px; }
 
