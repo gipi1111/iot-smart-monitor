@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kritik &amp; Saran — Smart Environment System</title>
+<meta name="description" content="Halaman kritik dan saran untuk dashboard Smart Environment System.">
+<link rel="stylesheet" href="assets/style.css">
+<script>
+(function () {
+    try {
+        var t = localStorage.getItem('ses-theme');
+        if (!t) t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {}
+})();
+</script>
+</head>
+<body>
+
+<header class="topbar">
+    <div class="topbar-inner">
+        <a class="brand" href="index.html">
+            <span class="brand-mark">SES</span>
+            <span class="brand-text">
+                <span class="brand-title">Smart Environment System</span>
+                <span class="brand-sub">ESP32 · Tubes Teknik Elektro</span>
+            </span>
+        </a>
+
+        <nav class="nav" aria-label="Menu utama">
+            <a href="index.html">Dashboard</a>
+            <a href="kritik.html" aria-current="page">Kritik &amp; Saran</a>
+        </nav>
+
+        <button id="theme-toggle" class="icon-btn theme-btn" type="button" aria-label="Ganti tema">
+            <svg data-icon="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+            <svg data-icon="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+            <span class="lbl">Gelap</span>
+        </button>
+    </div>
+</header>
+
+<main class="shell">
+
+    <div class="page-head">
+        <div>
+            <p class="eyebrow">Masukan pengguna</p>
+            <h1>Kritik &amp; saran</h1>
+            <p class="lead">Bagian mana yang masih kurang enak dipakai? Tulis di sini, bakal dipakai buat revisi berikutnya.</p>
+        </div>
+        <div class="head-meta">
+            <span class="chip">TOTAL <strong id="fb-total">0</strong></span>
+            <span class="chip ok"><span class="dot"></span>TERSIMPAN LOKAL</span>
+        </div>
+    </div>
+
+    <div class="fb-layout">
+
+        <!-- Form -->
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>
+                    Tulis masukan
+                </h2>
+            </div>
+            <div class="panel-body">
+                <form id="fb-form" novalidate>
+                    <div class="field">
+                        <label for="fb-name">Nama</label>
+                        <input id="fb-name" type="text" maxlength="60" placeholder="Nama atau inisial" autocomplete="name" required>
+                    </div>
+
+                    <div class="field">
+                        <label for="fb-role">Sebagai</label>
+                        <input id="fb-role" type="text" maxlength="40" placeholder="Mahasiswa, asisten, dosen, ..." list="role-list">
+                        <datalist id="role-list">
+                            <option value="Mahasiswa"></option>
+                            <option value="Asisten praktikum"></option>
+                            <option value="Dosen"></option>
+                            <option value="Pengguna umum"></option>
+                        </datalist>
+                    </div>
+
+                    <div class="field">
+                        <label for="fb-score-5">Nilai tampilan (1–5)</label>
+                        <div class="rating" role="radiogroup" aria-label="Nilai tampilan 1 sampai 5">
+                            <input id="fb-score-1" name="score" type="radio" value="1"><label for="fb-score-1">1</label>
+                            <input id="fb-score-2" name="score" type="radio" value="2"><label for="fb-score-2">2</label>
+                            <input id="fb-score-3" name="score" type="radio" value="3"><label for="fb-score-3">3</label>
+                            <input id="fb-score-4" name="score" type="radio" value="4"><label for="fb-score-4">4</label>
+                            <input id="fb-score-5" name="score" type="radio" value="5"><label for="fb-score-5">5</label>
+                        </div>
+                        <div class="rating-scale"><span>kurang</span><span>lumayan</span><span>bagus</span></div>
+                    </div>
+
+                    <div class="field">
+                        <label for="fb-msg">Kritik / saran</label>
+                        <textarea id="fb-msg" maxlength="600" placeholder="Contoh: di HP grafiknya kepotong, tombolnya kekecilan, warnanya bikin mata capek..." required></textarea>
+                        <p class="help"><span id="fb-count">0</span>/600 karakter</p>
+                    </div>
+
+                    <button id="fb-send" class="btn block" type="submit" disabled>Kirim masukan</button>
+                    <p class="help" style="text-align:center;margin-top:8px">
+                        Masukan disimpan di browser ini (localStorage), belum dikirim ke server.
+                    </p>
+                </form>
+            </div>
+        </section>
+
+        <!-- Daftar masukan -->
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h11M8 12h11M8 18h11"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+                    Masukan masuk
+                </h2>
+                <button id="fb-copy" class="btn ghost small" type="button">Salin JSON</button>
+            </div>
+            <div class="panel-body">
+                <div class="stat-row">
+                    <div class="stat"><span class="k">Jumlah</span><span class="v" id="stat-count">0</span></div>
+                    <div class="stat"><span class="k">Rata-rata nilai</span><span class="v" id="stat-avg">–</span></div>
+                </div>
+                <div class="fb-list" id="fb-list">
+                    <div class="empty">Belum ada masukan. Yang pertama ngisi bakal muncul di sini.</div>
+                </div>
+                <button id="fb-clear" class="btn ghost block" type="button" style="margin-top:12px">Hapus semua masukan</button>
+            </div>
+        </section>
+
+    </div>
+
+    <footer>
+        <span>Tubes Teknik Elektro · Telkom University</span>
+        <span><a href="index.html">&larr; Balik ke dashboard</a></span>
+    </footer>
+
+</main>
+
+<div id="toast" aria-live="polite"><div class="box"></div></div>
+
+<script src="assets/theme.js"></script>
+<script src="assets/feedback.js"></script>
+</body>
+</html>
